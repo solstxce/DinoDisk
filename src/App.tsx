@@ -1,13 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { RefreshCw, HardDrive, Download } from "lucide-react";
+import {
+  RefreshCw,
+  HardDrive,
+  Settings,
+  Maximize2,
+  Minimize2,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from "lucide-react";
 import { DiskCard } from "@/components/DiskCard";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
+import { SettingsDrawer } from "@/components/SettingsDrawer";
 import { mergeHdsHistory, recordTemps, tempSeries, type TempSample } from "@/lib/history";
+import {
+  loadLayoutState,
+  presetTiles,
+  saveLayoutState,
+  type LayoutPresetId,
+  type LayoutState,
+  type TileConfig,
+} from "@/lib/layout";
 import { DiskDetail } from "@/components/DiskDetail";
 import type { DiskInfo } from "@/types";
 import { cn } from "@/lib/utils";
@@ -24,7 +42,86 @@ export default function App() {
   const [history, setHistory] = useState<Record<string, TempSample[]>>({});
   const [importNote, setImportNote] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [layout, setLayout] = useState<LayoutState>(loadLayoutState);
+  const [resizingSidebar, setResizingSidebar] = useState(false);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    saveLayoutState(layout);
+  }, [layout]);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      const win = getCurrentWindow();
+      const current = await win.isFullscreen();
+      await win.setFullscreen(!current);
+      setIsFullscreen(!current);
+    } catch {
+      // Fallback for non-Tauri browser preview
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen?.();
+        setIsFullscreen(true);
+      } else {
+        await document.exitFullscreen?.();
+        setIsFullscreen(false);
+      }
+    }
+  }, []);
+
+  // Support F11 shortcut for fullscreen
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F11") {
+        e.preventDefault();
+        toggleFullscreen();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggleFullscreen]);
+
+  // Sidebar drag-to-resize
+  useEffect(() => {
+    if (!resizingSidebar) return;
+    const onMove = (e: MouseEvent) => {
+      const nextWidth = Math.max(240, Math.min(480, e.clientX));
+      setLayout((prev) => ({ ...prev, sidebarWidth: nextWidth }));
+    };
+    const onUp = () => setResizingSidebar(false);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [resizingSidebar]);
+
+  const handleSelectPreset = useCallback((presetId: LayoutPresetId) => {
+    setLayout((prev) => ({
+      ...prev,
+      presetId,
+      tiles: presetTiles(presetId),
+    }));
+  }, []);
+
+  const handleTilesChange = useCallback((tiles: TileConfig[]) => {
+    setLayout((prev) => ({ ...prev, tiles }));
+  }, []);
+
+  const handleResetLayout = useCallback(() => {
+    setLayout((prev) => ({
+      ...prev,
+      sidebarWidth: 320,
+      sidebarCollapsed: false,
+      tiles: presetTiles(prev.presetId),
+    }));
+  }, []);
 
   const importHds = useCallback(async () => {
     setImporting(true);
@@ -136,8 +233,26 @@ export default function App() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
       {/* Top Header */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border/80 bg-card/30 px-5">
-        <div className="flex items-center gap-3">
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border/80 bg-card/30 px-4">
+        <div className="flex items-center gap-2.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              setLayout((prev) => ({
+                ...prev,
+                sidebarCollapsed: !prev.sidebarCollapsed,
+              }))
+            }
+            className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+            title={layout.sidebarCollapsed ? "Show drives sidebar" : "Hide drives sidebar"}
+          >
+            {layout.sidebarCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </Button>
           <img
             src="/app-icon.png"
             alt="DinoDisk"
@@ -151,119 +266,149 @@ export default function App() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <ThemeSwitcher />
 
-          <label className="flex cursor-pointer select-none items-center gap-2 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
-            <input
-              type="checkbox"
-              checked={autoRefresh}
-              onChange={(e) => setAutoRefresh(e.target.checked)}
-              className="h-3.5 w-3.5 rounded accent-emerald-400"
-            />
-            Auto-refresh
-          </label>
+          <Button size="sm" variant="outline" onClick={() => scan()} disabled={loading}>
+            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+            <span className="hidden sm:inline">Refresh</span>
+          </Button>
 
-          <div className="flex items-center gap-2">
-            {importNote && (
-              <span className="max-w-[200px] truncate rounded-md bg-muted/50 px-2 py-1 text-xs text-muted-foreground" title={importNote}>
-                {importNote}
-              </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={toggleFullscreen}
+            className="w-8 px-0"
+            title={isFullscreen ? "Exit fullscreen (F11)" : "Enter fullscreen (F11)"}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
             )}
-            <Button size="sm" variant="outline" onClick={importHds} disabled={importing}>
-              <Download className={cn("h-3.5 w-3.5", importing && "animate-pulse")} />
-              Import HDS
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => scan()} disabled={loading}>
-              <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
-              Refresh
-            </Button>
-          </div>
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setSettingsOpen(true)}
+            className="w-8 px-0"
+            title="Settings & HDS Import"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </Button>
         </div>
       </header>
 
       {/* Main Split View */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Sidebar */}
-        <aside className="flex h-full w-[320px] shrink-0 flex-col overflow-hidden border-r border-border/80 bg-sidebar/40">
-          {/* Sidebar Header */}
-          <div className="flex h-10 shrink-0 items-center justify-between border-b border-border/60 px-4">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Drives
-              </span>
-              <span className="rounded-md bg-muted/70 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground/80">
-                {disks.length}
-              </span>
-            </div>
+        {/* Resizable Sidebar */}
+        {!layout.sidebarCollapsed && (
+          <>
+            <aside
+              style={{ width: layout.sidebarWidth }}
+              className="flex h-full shrink-0 flex-col overflow-hidden border-r border-border/80 bg-sidebar/40"
+            >
+              {/* Sidebar Header */}
+              <div className="flex h-10 shrink-0 items-center justify-between border-b border-border/60 px-4">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Drives
+                  </span>
+                  <span className="rounded-md bg-muted/70 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-foreground/80">
+                    {disks.length}
+                  </span>
+                </div>
 
-            {disks.length > 0 && (
-              <div className="flex items-center gap-2 text-[11px] tabular-nums">
-                {healthCounts.good > 0 && (
-                  <span className="inline-flex items-center gap-1 text-emerald-400">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    {healthCounts.good}
-                  </span>
-                )}
-                {healthCounts.warn > 0 && (
-                  <span className="inline-flex items-center gap-1 text-amber-400">
-                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                    {healthCounts.warn}
-                  </span>
-                )}
-                {healthCounts.crit > 0 && (
-                  <span className="inline-flex items-center gap-1 text-red-400">
-                    <span className="h-1.5 w-1.5 rounded-full bg-red-400" />
-                    {healthCounts.crit}
-                  </span>
+                {disks.length > 0 && (
+                  <div className="flex items-center gap-2 text-[11px] tabular-nums">
+                    {healthCounts.good > 0 && (
+                      <span className="inline-flex items-center gap-1 text-emerald-400">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                        {healthCounts.good}
+                      </span>
+                    )}
+                    {healthCounts.warn > 0 && (
+                      <span className="inline-flex items-center gap-1 text-amber-400">
+                        <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                        {healthCounts.warn}
+                      </span>
+                    )}
+                    {healthCounts.crit > 0 && (
+                      <span className="inline-flex items-center gap-1 text-red-400">
+                        <span className="h-1.5 w-1.5 rounded-full bg-red-400" />
+                        {healthCounts.crit}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-          </div>
 
-          {/* Sidebar List */}
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="flex w-full flex-col gap-2.5 p-3">
-              {loading && disks.length === 0 && (
-                <>
-                  <Skeleton className="h-[132px] w-full rounded-xl" />
-                  <Skeleton className="h-[132px] w-full rounded-xl" />
-                  <Skeleton className="h-[132px] w-full rounded-xl" />
-                </>
-              )}
+              {/* Sidebar List */}
+              <ScrollArea className="min-h-0 flex-1">
+                <div className="flex w-full flex-col gap-2.5 p-3">
+                  {loading && disks.length === 0 && (
+                    <>
+                      <Skeleton className="h-[132px] w-full rounded-xl" />
+                      <Skeleton className="h-[132px] w-full rounded-xl" />
+                      <Skeleton className="h-[132px] w-full rounded-xl" />
+                    </>
+                  )}
 
-              {disks.map((disk, i) => (
-                <DiskCard
-                  key={disk.device}
-                  disk={disk}
-                  index={i}
-                  selected={selected === i}
-                  onSelect={setSelected}
-                  samples={tempSeries(history, disk)}
-                />
-              ))}
+                  {disks.map((disk, i) => (
+                    <DiskCard
+                      key={disk.device}
+                      disk={disk}
+                      index={i}
+                      selected={selected === i}
+                      onSelect={setSelected}
+                      samples={tempSeries(history, disk)}
+                    />
+                  ))}
 
-              {!loading && disks.length === 0 && !error && (
-                <div className="rounded-xl border border-dashed border-border/80 p-6 text-center text-xs text-muted-foreground">
-                  No drives detected
+                  {!loading && disks.length === 0 && !error && (
+                    <div className="rounded-xl border border-dashed border-border/80 p-6 text-center text-xs text-muted-foreground">
+                      No drives detected
+                    </div>
+                  )}
+
+                  {error && (
+                    <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs leading-relaxed text-red-400">
+                      {error}
+                    </div>
+                  )}
                 </div>
-              )}
+              </ScrollArea>
+            </aside>
 
-              {error && (
-                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs leading-relaxed text-red-400">
-                  {error}
-                </div>
+            {/* Draggable Splitter Handle */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              onMouseDown={() => setResizingSidebar(true)}
+              onDoubleClick={() =>
+                setLayout((prev) => ({ ...prev, sidebarWidth: 320 }))
+              }
+              title="Drag to resize sidebar (double-click to reset)"
+              className={cn(
+                "w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-primary/40",
+                resizingSidebar && "bg-primary/60",
               )}
-            </div>
-          </ScrollArea>
-        </aside>
+            />
+          </>
+        )}
 
-        {/* Detail Pane */}
-        <main className="min-w-0 flex-1 overflow-y-auto p-6">
+        {/* Detail Pane — Full-bleed responsive canvas */}
+        <main className="min-w-0 flex-1 overflow-y-auto p-5 lg:p-6">
           {hasSelection ? (
             <DiskDetail
               disk={disks[selected]}
               samples={tempSeries(history, disks[selected])}
+              presetId={layout.presetId}
+              tiles={layout.tiles}
+              onSelectPreset={handleSelectPreset}
+              onTilesChange={handleTilesChange}
+              onResetLayout={handleResetLayout}
             />
           ) : (
             !loading && (
@@ -291,8 +436,25 @@ export default function App() {
           {disks.length} drive{disks.length === 1 ? "" : "s"} · data via smartctl
           {version ? ` (${version})` : ""}
         </span>
-        <span>Attribute detail and self-test logs may require running as administrator</span>
+        <span>
+          Press F11 for fullscreen · Attribute detail &amp; self-tests may require admin
+        </span>
       </footer>
+
+      {/* Settings Drawer */}
+      <SettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        autoRefresh={autoRefresh}
+        onAutoRefreshChange={setAutoRefresh}
+        importing={importing}
+        importNote={importNote}
+        onImportHds={importHds}
+        layout={layout}
+        onSelectPreset={handleSelectPreset}
+        onResetLayout={handleResetLayout}
+        version={version}
+      />
     </div>
   );
 }

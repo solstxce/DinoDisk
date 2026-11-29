@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Thermometer,
@@ -10,6 +10,12 @@ import {
   Cpu,
   Play,
   Square,
+  GripVertical,
+  Columns3,
+  Maximize2,
+  Minimize2,
+  SlidersHorizontal,
+  RotateCcw,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +32,16 @@ import { TempChart, ThermalGauge, PercentGauge } from "@/components/TempCharts";
 import { cn } from "@/lib/utils";
 import type { DiskInfo } from "@/types";
 import type { TempSample } from "@/lib/history";
+import {
+  LAYOUT_PRESETS,
+  TILE_LABELS,
+  cycleTileSpan,
+  reorderTiles,
+  type LayoutPresetId,
+  type TileConfig,
+  type TileId,
+  type TileSpan,
+} from "@/lib/layout";
 import {
   formatCapacity,
   formatHours,
@@ -100,19 +116,59 @@ function KpiCard({
   );
 }
 
+function spanClass(span: TileSpan): string {
+  switch (span) {
+    case 4:
+      return "col-span-12 lg:col-span-4";
+    case 6:
+      return "col-span-12 lg:col-span-6";
+    case 8:
+      return "col-span-12 lg:col-span-8";
+    default:
+      return "col-span-12";
+  }
+}
+
+function spanLabel(span: TileSpan): string {
+  switch (span) {
+    case 4:
+      return "1/3";
+    case 6:
+      return "1/2";
+    case 8:
+      return "2/3";
+    default:
+      return "Full";
+  }
+}
+
+interface DiskDetailProps {
+  disk: DiskInfo;
+  samples: TempSample[];
+  presetId: LayoutPresetId;
+  tiles: TileConfig[];
+  onSelectPreset: (id: LayoutPresetId) => void;
+  onTilesChange: (tiles: TileConfig[]) => void;
+  onResetLayout: () => void;
+}
+
 export function DiskDetail({
   disk,
   samples,
-}: {
-  disk: DiskInfo;
-  samples: TempSample[];
-}) {
+  presetId,
+  tiles,
+  onSelectPreset,
+  onTilesChange,
+  onResetLayout,
+}: DiskDetailProps) {
   const status = statusMeta(disk);
   const [tab, setTab] = useState("overview");
+  const [editMode, setEditMode] = useState(false);
+  const [dragId, setDragId] = useState<TileId | null>(null);
+  const [overId, setOverId] = useState<TileId | null>(null);
   const [testMsg, setTestMsg] = useState<string | null>(null);
   const [testBusy, setTestBusy] = useState(false);
 
-  // Reset tab if switching to a drive that doesn't support the currently open tab
   useEffect(() => {
     setTestMsg(null);
     if (tab === "attributes" && disk.attributes.length === 0) {
@@ -147,79 +203,17 @@ export function DiskDetail({
   const SmartIcon = disk.smartPassed === false ? ShieldAlert : ShieldCheck;
   const DriveIcon = disk.isSsd ? Cpu : HardDrive;
 
-  return (
-    <div className="mx-auto max-w-5xl space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border/70 pb-4">
-        <div className="flex min-w-0 items-start gap-3">
-          <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-card text-foreground">
-            <DriveIcon className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="truncate text-lg font-semibold tracking-tight text-foreground">
-              {disk.model || disk.infoName || disk.device}
-            </h2>
-            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-              {disk.family && <span>{disk.family}</span>}
-              {disk.family && <span className="opacity-40">·</span>}
-              <span className="font-mono">{disk.device}</span>
-              <span className="opacity-40">·</span>
-              <span>{driveTypeLabel(disk)}</span>
-              {disk.serial && (
-                <>
-                  <span className="opacity-40">·</span>
-                  <span className="font-mono">S/N {disk.serial}</span>
-                </>
-              )}
-            </p>
-          </div>
-        </div>
-
-        <span
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-semibold",
-            status.className,
-          )}
-        >
-          <span
-            className={cn(
-              "h-2 w-2 rounded-full",
-              disk.status === "good"
-                ? "bg-emerald-400"
-                : disk.status === "warning"
-                  ? "bg-amber-400"
-                  : disk.status === "critical"
-                    ? "bg-red-400"
-                    : "bg-zinc-400",
-            )}
-          />
-          {status.label}
-        </span>
-      </div>
-
-      {/* Tabs */}
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="bg-muted/50">
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="temperature">Temperature</TabsTrigger>
-          <TabsTrigger value="attributes" disabled={disk.attributes.length === 0}>
-            Attributes
-            {disk.attributes.length > 0 && (
-              <span className="ml-1.5 rounded bg-background/70 px-1.5 py-0.2 text-[10px] text-muted-foreground tabular-nums">
-                {disk.attributes.length}
-              </span>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="nvme" disabled={!disk.nvme}>
-            NVMe Health
-          </TabsTrigger>
-          <TabsTrigger value="tests">Self-tests</TabsTrigger>
-        </TabsList>
-
-        {/* OVERVIEW TAB */}
-        <TabsContent value="overview" className="mt-4 space-y-5">
-          {/* KPI Row */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+  function renderTileContent(tile: TileConfig): ReactNode {
+    switch (tile.id) {
+      case "kpis": {
+        const cols =
+          tile.span <= 4
+            ? "grid-cols-1"
+            : tile.span <= 8
+              ? "grid-cols-2"
+              : "grid-cols-2 xl:grid-cols-4";
+        return (
+          <div className={cn("grid gap-3", cols)}>
             <KpiCard
               icon={Thermometer}
               label="Temperature"
@@ -275,48 +269,61 @@ export function DiskDetail({
               }
             />
           </div>
+        );
+      }
 
-          {/* Charts Row */}
-          <div className="grid gap-4 lg:grid-cols-3">
-            <div className="theme-card rounded-xl border border-border/80 bg-card p-4 lg:col-span-2">
-              <div className="mb-3 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Activity className="h-4 w-4 text-muted-foreground" />
-                  <h3 className="text-sm font-medium text-foreground">Temperature Trend</h3>
-                </div>
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {samples.length} sample{samples.length === 1 ? "" : "s"}
-                </span>
-              </div>
-              <TempChart samples={samples} current={disk.temperature} compact />
-            </div>
-
-            <div className="theme-card flex flex-col justify-between rounded-xl border border-border/80 bg-card p-4">
+      case "temp-chart":
+        return (
+          <div className="theme-card flex h-full flex-col rounded-xl border border-border/80 bg-card p-4">
+            <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Thermometer className="h-4 w-4 text-muted-foreground" />
-                <h3 className="text-sm font-medium text-foreground">Thermal Gauge</h3>
+                <Activity className="h-4 w-4 text-muted-foreground" />
+                <h3 className="text-sm font-medium text-foreground">Temperature Trend</h3>
               </div>
-              <div className="my-auto py-1">
-                <ThermalGauge temperature={disk.temperature} />
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {samples.length} sample{samples.length === 1 ? "" : "s"}
+              </span>
+            </div>
+            <div className="flex-1">
+              <TempChart
+                samples={samples}
+                current={disk.temperature}
+                compact={!tile.tall}
+                tall={Boolean(tile.tall)}
+              />
+            </div>
+          </div>
+        );
+
+      case "thermal-gauge":
+        return (
+          <div className="theme-card flex h-full flex-col justify-between rounded-xl border border-border/80 bg-card p-4">
+            <div className="flex items-center gap-2">
+              <Thermometer className="h-4 w-4 text-muted-foreground" />
+              <h3 className="text-sm font-medium text-foreground">Thermal Gauge</h3>
+            </div>
+            <div className="my-auto py-2">
+              <ThermalGauge temperature={disk.temperature} />
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 border-t border-border/50 pt-3 text-center text-[11px]">
+              <div className="rounded-md bg-emerald-500/10 py-1 text-emerald-400">
+                &lt;45°C
               </div>
-              <div className="grid grid-cols-3 gap-1.5 border-t border-border/50 pt-3 text-center text-[11px]">
-                <div className="rounded-md bg-emerald-500/10 py-1 text-emerald-400">
-                  &lt;45°C
-                </div>
-                <div className="rounded-md bg-amber-500/10 py-1 text-amber-400">
-                  45–54°C
-                </div>
-                <div className="rounded-md bg-red-500/10 py-1 text-red-400">
-                  ≥55°C
-                </div>
+              <div className="rounded-md bg-amber-500/10 py-1 text-amber-400">
+                45–54°C
+              </div>
+              <div className="rounded-md bg-red-500/10 py-1 text-red-400">
+                ≥55°C
               </div>
             </div>
           </div>
+        );
 
-          {/* Drive Specifications */}
-          <div className="theme-card rounded-xl border border-border/80 bg-card p-4">
+      case "specs":
+        return (
+          <div className="theme-card h-full rounded-xl border border-border/80 bg-card p-4">
             <h3 className="mb-2 text-sm font-medium text-foreground">Drive Specifications</h3>
-            <div className="grid gap-x-8 sm:grid-cols-2">
+            <div className={cn("grid gap-x-8", tile.span >= 8 ? "sm:grid-cols-2" : "grid-cols-1")}>
               <div>
                 <SpecRow label="Serial Number" value={disk.serial || "—"} mono />
                 <SpecRow label="Firmware" value={disk.firmware || "—"} mono />
@@ -338,14 +345,70 @@ export function DiskDetail({
               </div>
             </div>
           </div>
+        );
 
-          {/* HDD Critical Counters */}
-          {!disk.isSsd && disk.attributes.length > 0 && (
-            <div className="theme-card rounded-xl border border-border/80 bg-card p-4">
-              <h3 className="mb-2 text-sm font-medium text-foreground">
-                Mechanical &amp; Sector Health
-              </h3>
-              <div className="grid gap-x-8 sm:grid-cols-2">
+      case "health":
+        if (disk.nvme) {
+          return (
+            <div className="theme-card h-full rounded-xl border border-border/80 bg-card p-4">
+              <h3 className="mb-2 text-sm font-medium text-foreground">NVMe Health Summary</h3>
+              <div className={cn("grid gap-x-8", tile.span >= 8 ? "sm:grid-cols-2" : "grid-cols-1")}>
+                <div>
+                  <SpecRow
+                    label="Wear used"
+                    value={
+                      disk.nvme.percentageUsed != null
+                        ? `${Math.round(disk.nvme.percentageUsed)}%`
+                        : "—"
+                    }
+                  />
+                  <SpecRow
+                    label="Available spare"
+                    value={
+                      disk.nvme.availableSpare != null
+                        ? `${Math.round(disk.nvme.availableSpare)}%`
+                        : "—"
+                    }
+                  />
+                  <SpecRow
+                    label="Media errors"
+                    value={formatNumber(disk.nvme.mediaErrors)}
+                    highlight={
+                      disk.nvme.mediaErrors && disk.nvme.mediaErrors > 0 ? "danger" : undefined
+                    }
+                  />
+                </div>
+                <div>
+                  <SpecRow
+                    label="Data written"
+                    value={formatNvmeDataUnits(disk.nvme.dataUnitsWritten)}
+                  />
+                  <SpecRow
+                    label="Data read"
+                    value={formatNvmeDataUnits(disk.nvme.dataUnitsRead)}
+                  />
+                  <SpecRow
+                    label="Critical warning"
+                    value={disk.nvme.criticalWarning.toString()}
+                    highlight={disk.nvme.criticalWarning > 0 ? "danger" : undefined}
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        }
+        return (
+          <div className="theme-card h-full rounded-xl border border-border/80 bg-card p-4">
+            <h3 className="mb-2 text-sm font-medium text-foreground">
+              Mechanical &amp; Sector Health
+            </h3>
+            {disk.attributes.length > 0 ? (
+              <div
+                className={cn(
+                  "grid gap-x-8",
+                  tile.span >= 8 ? "sm:grid-cols-2" : "grid-cols-1",
+                )}
+              >
                 <div>
                   <SpecRow
                     label="Reallocated sectors"
@@ -377,8 +440,232 @@ export function DiskDetail({
                   <SpecRow label="Load cycle count" value={formatNumber(loadCycles)} />
                 </div>
               </div>
+            ) : (
+              <p className="py-4 text-xs text-muted-foreground">
+                No extended SMART sector attributes reported for this drive.
+              </p>
+            )}
+          </div>
+        );
+    }
+  }
+
+  return (
+    <div className="w-full space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border/70 pb-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-card text-foreground">
+            <DriveIcon className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="truncate text-lg font-semibold tracking-tight text-foreground">
+              {disk.model || disk.infoName || disk.device}
+            </h2>
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+              {disk.family && <span>{disk.family}</span>}
+              {disk.family && <span className="opacity-40">·</span>}
+              <span className="font-mono">{disk.device}</span>
+              <span className="opacity-40">·</span>
+              <span>{driveTypeLabel(disk)}</span>
+              {disk.serial && (
+                <>
+                  <span className="opacity-40">·</span>
+                  <span className="font-mono">S/N {disk.serial}</span>
+                </>
+              )}
+            </p>
+          </div>
+        </div>
+
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-semibold",
+            status.className,
+          )}
+        >
+          <span
+            className={cn(
+              "h-2 w-2 rounded-full",
+              disk.status === "good"
+                ? "bg-emerald-400"
+                : disk.status === "warning"
+                  ? "bg-amber-400"
+                  : disk.status === "critical"
+                    ? "bg-red-400"
+                    : "bg-zinc-400",
+            )}
+          />
+          {status.label}
+        </span>
+      </div>
+
+      {/* Tabs + Layout Controls */}
+      <Tabs value={tab} onValueChange={setTab}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList className="bg-muted/50">
+            <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="temperature">Temperature</TabsTrigger>
+            <TabsTrigger value="attributes" disabled={disk.attributes.length === 0}>
+              Attributes
+              {disk.attributes.length > 0 && (
+                <span className="ml-1.5 rounded bg-background/70 px-1.5 py-0.2 text-[10px] text-muted-foreground tabular-nums">
+                  {disk.attributes.length}
+                </span>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="nvme" disabled={!disk.nvme}>
+              NVMe Health
+            </TabsTrigger>
+            <TabsTrigger value="tests">Self-tests</TabsTrigger>
+          </TabsList>
+
+          {tab === "overview" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/30 p-0.5">
+                {LAYOUT_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onSelectPreset(p.id)}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                      presetId === p.id
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                    title={p.description}
+                  >
+                    {p.name}
+                  </button>
+                ))}
+              </div>
+
+              <Button
+                size="sm"
+                variant={editMode ? "default" : "outline"}
+                onClick={() => setEditMode((v) => !v)}
+                className="h-8 gap-1.5 text-xs"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                {editMode ? "Done" : "Customize"}
+              </Button>
+
+              {editMode && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={onResetLayout}
+                  className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  title="Reset tiles to preset default"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </Button>
+              )}
             </div>
           )}
+        </div>
+
+        {/* OVERVIEW TAB — Modular 12-Column Readjustable Tile Grid */}
+        <TabsContent value="overview" className="mt-4">
+          {editMode && (
+            <div className="mb-3 flex items-center justify-between rounded-lg border border-dashed border-primary/50 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
+              <span>
+                Drag any tile to reorder, click width badges (<strong className="text-foreground">1/3 · 1/2 · 2/3 · Full</strong>) to resize, or toggle chart height.
+              </span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-12 gap-4">
+            {tiles.map((tile) => {
+              const isDragging = dragId === tile.id;
+              const isDropTarget = overId === tile.id && dragId != null && dragId !== tile.id;
+
+              return (
+                <div
+                  key={tile.id}
+                  draggable={editMode}
+                  onDragStart={() => setDragId(tile.id)}
+                  onDragOver={(e) => {
+                    if (!editMode) return;
+                    e.preventDefault();
+                    if (overId !== tile.id) setOverId(tile.id);
+                  }}
+                  onDragLeave={() => {
+                    if (overId === tile.id) setOverId(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragId && dragId !== tile.id) {
+                      onTilesChange(reorderTiles(tiles, dragId, tile.id));
+                    }
+                    setDragId(null);
+                    setOverId(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragId(null);
+                    setOverId(null);
+                  }}
+                  className={cn(
+                    "relative transition-all",
+                    spanClass(tile.span),
+                    editMode && "cursor-grab active:cursor-grabbing",
+                    isDragging && "opacity-45 scale-[0.99]",
+                    isDropTarget && "rounded-xl ring-2 ring-primary ring-offset-2 ring-offset-background",
+                  )}
+                >
+                  {editMode && (
+                    <div className="mb-1.5 flex items-center justify-between rounded-lg border border-border/80 bg-muted/60 px-2.5 py-1 text-[11px]">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                        <GripVertical className="h-3.5 w-3.5 text-muted-foreground" />
+                        {TILE_LABELS[tile.id]}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {tile.id === "temp-chart" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onTilesChange(
+                                tiles.map((t) =>
+                                  t.id === tile.id ? { ...t, tall: !t.tall } : t,
+                                ),
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-background"
+                            title="Toggle chart height"
+                          >
+                            {tile.tall ? (
+                              <Minimize2 className="h-2.5 w-2.5" />
+                            ) : (
+                              <Maximize2 className="h-2.5 w-2.5" />
+                            )}
+                            {tile.tall ? "Tall" : "Normal"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onTilesChange(
+                              tiles.map((t) =>
+                                t.id === tile.id ? { ...t, span: cycleTileSpan(t.span) } : t,
+                              ),
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-background"
+                          title="Cycle tile width"
+                        >
+                          <Columns3 className="h-2.5 w-2.5" />
+                          {spanLabel(tile.span)}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {renderTileContent(tile)}
+                </div>
+              );
+            })}
+          </div>
         </TabsContent>
 
         {/* TEMPERATURE TAB */}
@@ -395,7 +682,7 @@ export function DiskDetail({
                 {samples.length} total sample{samples.length === 1 ? "" : "s"}
               </span>
             </div>
-            <TempChart samples={samples} current={disk.temperature} />
+            <TempChart samples={samples} current={disk.temperature} tall />
           </div>
         </TabsContent>
 

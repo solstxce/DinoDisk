@@ -164,10 +164,12 @@ export function TempChart({
   samples,
   current,
   compact = false,
+  tall = false,
 }: {
   samples: TempSample[];
   current: number | null;
   compact?: boolean;
+  tall?: boolean;
 }) {
   const [range, setRange] = useState<RangeKey>("all");
   const isDark = useIsDark();
@@ -482,7 +484,7 @@ export function TempChart({
       <div
         className={cn(
           "w-full rounded-xl border border-border/70 bg-card/60 p-2",
-          compact ? "h-52" : "h-72",
+          tall ? "h-80" : compact ? "h-52" : "h-72",
         )}
       >
         <EChart option={option} />
