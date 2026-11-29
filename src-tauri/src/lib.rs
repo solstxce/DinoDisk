@@ -85,10 +85,26 @@ fn smartctl_path() -> &'static PathBuf {
             }
         }
         candidates.push(PathBuf::from("smartctl"));
-        if let Some(home) = std::env::var_os("USERPROFILE") {
-            candidates.push(PathBuf::from(&home).join("scoop").join("shims").join("smartctl.exe"));
+        #[cfg(windows)]
+        {
+            if let Some(home) = std::env::var_os("USERPROFILE") {
+                candidates.push(PathBuf::from(&home).join("scoop").join("shims").join("smartctl.exe"));
+            }
+            candidates.push(PathBuf::from("C:\\Program Files\\smartmontools\\smartctl.exe"));
         }
-        candidates.push(PathBuf::from("C:\\Program Files\\smartmontools\\smartctl.exe"));
+        #[cfg(target_os = "macos")]
+        {
+            candidates.push(PathBuf::from("/opt/homebrew/sbin/smartctl"));
+            candidates.push(PathBuf::from("/opt/homebrew/bin/smartctl"));
+            candidates.push(PathBuf::from("/usr/local/sbin/smartctl"));
+            candidates.push(PathBuf::from("/usr/local/bin/smartctl"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            candidates.push(PathBuf::from("/usr/sbin/smartctl"));
+            candidates.push(PathBuf::from("/sbin/smartctl"));
+            candidates.push(PathBuf::from("/usr/bin/smartctl"));
+        }
         candidates
             .into_iter()
             .find(|c| {

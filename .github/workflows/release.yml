@@ -1,0 +1,224 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+
+  build-and-release:
+    needs: create-release
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            args: "--target aarch64-apple-darwin"
+            arch_label: macos-arm64
+          - name: macos-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            args: "--target x86_64-apple-darwin"
+            arch_label: macos-intel
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: "--target x86_64-pc-windows-msvc"
+            arch_label: windows-x64
+          - name: windows-arm64
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            args: "--target aarch64-pc-windows-msvc"
+            arch_label: windows-arm64
+          - name: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            args: "--target x86_64-unknown-linux-gnu"
+            arch_label: linux-x64
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            args: "--target aarch64-unknown-linux-gnu"
+            arch_label: linux-arm64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+          key: ${{ matrix.name }}
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            pkg-config \
+            rpm \
+            zstd \
+            squashfs-tools \
+            file
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build Tauri bundles
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: bun run tauri build ${{ matrix.args }}
+
+      - name: Package additional Linux .tar.zst and Arch .pkg.tar.zst
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          VERSION=$(bun -e "console.log(require('./package.json').version)")
+          BIN="src-tauri/target/${{ matrix.target }}/release/dinodisk"
+          OUT_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/zst"
+          mkdir -p "$OUT_DIR"
+
+          # 1. Portable .tar.zst archive
+          STAGE="dinodisk-${VERSION}-${{ matrix.arch_label }}"
+          mkdir -p "$STAGE"
+          cp "$BIN" "$STAGE/dinodisk"
+          cp "src-tauri/icons/128x128.png" "$STAGE/dinodisk.png"
+          cat > "$STAGE/dinodisk.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=DinoDisk
+          Comment=Drive health & thermal monitor
+          Exec=dinodisk
+          Icon=dinodisk
+          Type=Application
+          Categories=System;Utility;
+          EOF
+          tar --zstd -cf "$OUT_DIR/DinoDisk_${VERSION}_${{ matrix.arch_label }}.tar.zst" "$STAGE"
+          rm -rf "$STAGE"
+
+          # 2. Arch Linux .pkg.tar.zst package
+          ARCH_NAME=$([ "${{ matrix.arch_label }}" = "linux-arm64" ] && echo "aarch64" || echo "x86_64")
+          PKG_DIR="arch-pkg"
+          mkdir -p "$PKG_DIR/usr/bin" "$PKG_DIR/usr/share/applications" "$PKG_DIR/usr/share/icons/hicolor/128x128/apps"
+          cp "$BIN" "$PKG_DIR/usr/bin/dinodisk"
+          chmod 755 "$PKG_DIR/usr/bin/dinodisk"
+          cp "src-tauri/icons/128x128.png" "$PKG_DIR/usr/share/icons/hicolor/128x128/apps/dinodisk.png"
+          cat > "$PKG_DIR/usr/share/applications/dinodisk.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=DinoDisk
+          Comment=Drive health & thermal monitor
+          Exec=/usr/bin/dinodisk
+          Icon=dinodisk
+          Type=Application
+          Categories=System;Utility;
+          EOF
+          SIZE=$(du -sb "$PKG_DIR" | awk '{print $1}')
+          cat > "$PKG_DIR/.PKGINFO" <<EOF
+          pkgname = dinodisk
+          pkgbase = dinodisk
+          pkgver = ${VERSION}-1
+          pkgdesc = DinoDisk — Drive health & thermal monitor
+          url = https://github.com/solstxce/DinoDisk
+          builddate = $(date +%s)
+          packager = DinoDisk CI
+          size = ${SIZE}
+          arch = ${ARCH_NAME}
+          depend = webkit2gtk-4.1
+          depend = libayatana-appindicator
+          optdepend = smartmontools: SMART & NVMe drive telemetry
+          EOF
+          (cd "$PKG_DIR" && tar --zstd -cf "../$OUT_DIR/dinodisk-${VERSION}-1-${ARCH_NAME}.pkg.tar.zst" .PKGINFO usr)
+          rm -rf "$PKG_DIR"
+
+      - name: Package macOS .app.tar.gz
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          VERSION=$(bun -e "console.log(require('./package.json').version)")
+          APP_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/macos"
+          if [ -d "$APP_DIR/DinoDisk.app" ]; then
+            tar -czf "$APP_DIR/DinoDisk_${VERSION}_${{ matrix.arch_label }}.app.tar.gz" -C "$APP_DIR" DinoDisk.app
+          fi
+
+      - name: Package Windows portable .zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $rel = "src-tauri/target/${{ matrix.target }}/release"
+          $zipDir = "$rel/bundle/portable"
+          New-Item -ItemType Directory -Force -Path $zipDir | Out-Null
+          $stage = "$zipDir/DinoDisk_${version}_${{ matrix.arch_label }}"
+          New-Item -ItemType Directory -Force -Path "$stage/resources/smartmontools" | Out-Null
+          Copy-Item "$rel/dinodisk.exe" "$stage/DinoDisk.exe"
+          Copy-Item "src-tauri/resources/smartmontools/*" "$stage/resources/smartmontools/"
+          Compress-Archive -Path "$stage/*" -DestinationPath "$zipDir/DinoDisk_${version}_${{ matrix.arch_label }}_portable.zip" -Force
+          Remove-Item -Recurse -Force $stage
+
+      - name: Upload Release Assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: false
+          files: |
+            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+            src-tauri/target/${{ matrix.target }}/release/bundle/portable/*.zip
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
+            src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
+            src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
+            src-tauri/target/${{ matrix.target }}/release/bundle/zst/*.tar.zst
+            src-tauri/target/${{ matrix.target }}/release/bundle/zst/*.pkg.tar.zst
+
+      - name: Upload Workflow Artifacts (manual runs)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dinodisk-${{ matrix.arch_label }}
+          path: |
+            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+            src-tauri/target/${{ matrix.target }}/release/bundle/portable/*.zip
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
+            src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
+            src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
+            src-tauri/target/${{ matrix.target }}/release/bundle/zst/*.tar.zst
+            src-tauri/target/${{ matrix.target }}/release/bundle/zst/*.pkg.tar.zst
