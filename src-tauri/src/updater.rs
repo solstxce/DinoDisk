@@ -3,7 +3,7 @@ use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, RANGE, USER_AGENT};
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -37,6 +37,19 @@ pub struct UpdateProgress {
     pub threads: usize,
     pub stage: String,
     pub file_path: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct ChunkState {
+    start: u64,
+    end: u64,
+    downloaded: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct DownloadState {
+    total_size: u64,
+    chunks: Vec<ChunkState>,
 }
 
 #[derive(Deserialize)]
@@ -102,7 +115,8 @@ fn pick_platform_asset(assets: &[GhAsset]) -> Option<&GhAsset> {
             .iter()
             .find(|a| {
                 let n = a.name.to_lowercase();
-                n.ends_with(".dmg") && (n.contains("x64") || n.contains("x86_64") || n.contains("intel"))
+                n.ends_with(".dmg")
+                    && (n.contains("x64") || n.contains("x86_64") || n.contains("intel"))
             })
             .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with(".dmg"))),
         ("linux", "aarch64") => assets
@@ -116,7 +130,8 @@ fn pick_platform_asset(assets: &[GhAsset]) -> Option<&GhAsset> {
             .iter()
             .find(|a| {
                 let n = a.name.to_lowercase();
-                n.ends_with(".appimage") && (n.contains("amd64") || n.contains("x86_64") || !n.contains("arm"))
+                n.ends_with(".appimage")
+                    && (n.contains("amd64") || n.contains("x86_64") || !n.contains("arm"))
             })
             .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with(".appimage"))),
         _ => None,
@@ -165,6 +180,43 @@ pub fn check_update_inner() -> Result<UpdateInfo, String> {
     })
 }
 
+fn part_path(dest: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.part", dest.display()))
+}
+
+fn state_path(dest: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.state.json", dest.display()))
+}
+
+fn load_resume_state(state_file: &Path, part_file: &Path, total_size: u64) -> Option<Vec<ChunkState>> {
+    let meta = std::fs::metadata(part_file).ok()?;
+    if meta.len() != total_size {
+        return None;
+    }
+    let raw = std::fs::read_to_string(state_file).ok()?;
+    let parsed: DownloadState = serde_json::from_str(&raw).ok()?;
+    if parsed.total_size != total_size || parsed.chunks.is_empty() {
+        return None;
+    }
+    Some(parsed.chunks)
+}
+
+fn persist_state(state_file: &Path, total_size: u64, ranges: &[(u64, u64)], counters: &[Arc<AtomicU64>]) {
+    let chunks: Vec<ChunkState> = ranges
+        .iter()
+        .zip(counters.iter())
+        .map(|(&(start, end), c)| ChunkState {
+            start,
+            end,
+            downloaded: c.load(Ordering::Relaxed),
+        })
+        .collect();
+    let state = DownloadState { total_size, chunks };
+    if let Ok(json) = serde_json::to_string(&state) {
+        let _ = std::fs::write(state_file, json);
+    }
+}
+
 fn download_multithreaded(
     app: &AppHandle,
     url: &str,
@@ -189,6 +241,27 @@ fn download_multithreaded(
         .or(expected_size)
         .unwrap_or(0);
 
+    // 1. Verified temp cache hit: if completed installer is already cached with exact size, reuse it!
+    if total_size > 0 {
+        if let Ok(meta) = std::fs::metadata(dest) {
+            if meta.len() == total_size {
+                let _ = app.emit(
+                    "update-progress",
+                    UpdateProgress {
+                        downloaded: total_size,
+                        total: total_size,
+                        percent: 100.0,
+                        speed_bps: 0,
+                        threads: DOWNLOAD_THREADS,
+                        stage: "cached".into(),
+                        file_path: Some(dest.to_string_lossy().to_string()),
+                    },
+                );
+                return Ok(());
+            }
+        }
+    }
+
     let supports_ranges = head
         .headers()
         .get(ACCEPT_RANGES)
@@ -202,84 +275,139 @@ fn download_multithreaded(
         1
     };
 
+    let part_file = part_path(dest);
+    let state_file = state_path(dest);
+
+    if threads == 1 {
+        download_single(&client, app, &final_url, &part_file, total_size)?;
+        let _ = std::fs::remove_file(&state_file);
+        std::fs::rename(&part_file, dest)
+            .map_err(|e| format!("Failed to finalize update file: {e}"))?;
+        return Ok(());
+    }
+
+    // 2. Resume from existing chunk manifest if available, otherwise create fresh chunk plan
+    let chunks: Vec<ChunkState> = match load_resume_state(&state_file, &part_file, total_size) {
+        Some(existing) => existing,
+        None => {
+            let file =
+                File::create(&part_file).map_err(|e| format!("Failed to create temp file: {e}"))?;
+            file.set_len(total_size)
+                .map_err(|e| format!("Failed to pre-allocate update file: {e}"))?;
+            drop(file);
+
+            let chunk_size = total_size.div_ceil(threads as u64);
+            let mut fresh = Vec::with_capacity(threads);
+            for i in 0..threads {
+                let start = i as u64 * chunk_size;
+                if start >= total_size {
+                    break;
+                }
+                let end = ((start + chunk_size).min(total_size)) - 1;
+                fresh.push(ChunkState {
+                    start,
+                    end,
+                    downloaded: 0,
+                });
+            }
+            fresh
+        }
+    };
+
+    let ranges: Vec<(u64, u64)> = chunks.iter().map(|c| (c.start, c.end)).collect();
+    let chunk_counters: Vec<Arc<AtomicU64>> = chunks
+        .iter()
+        .map(|c| Arc::new(AtomicU64::new(c.downloaded)))
+        .collect();
+    let initial_downloaded: u64 = chunks.iter().map(|c| c.downloaded).sum();
+    let session_downloaded = Arc::new(AtomicU64::new(0));
+    let done = Arc::new(AtomicBool::new(false));
+    let start_time = Instant::now();
+
     let _ = app.emit(
         "update-progress",
         UpdateProgress {
-            downloaded: 0,
+            downloaded: initial_downloaded,
             total: total_size,
-            percent: 0.0,
+            percent: if total_size > 0 {
+                (initial_downloaded as f64 / total_size as f64 * 100.0).min(100.0)
+            } else {
+                0.0
+            },
             speed_bps: 0,
-            threads,
-            stage: "downloading".into(),
+            threads: chunks.len(),
+            stage: if initial_downloaded > 0 {
+                "resuming".into()
+            } else {
+                "downloading".into()
+            },
             file_path: None,
         },
     );
 
-    if threads == 1 {
-        return download_single(&client, app, &final_url, dest, total_size);
-    }
-
-    // Pre-allocate destination file so parallel threads can write directly to their byte offsets
-    let file = File::create(dest).map_err(|e| format!("Failed to create temp file: {e}"))?;
-    file.set_len(total_size)
-        .map_err(|e| format!("Failed to pre-allocate update file: {e}"))?;
-    drop(file);
-
-    let downloaded = Arc::new(AtomicU64::new(0));
-    let done = Arc::new(AtomicBool::new(false));
-    let start_time = Instant::now();
-
-    // Background progress reporter emitting ~10 updates/sec
-    let prog_downloaded = Arc::clone(&downloaded);
+    // Background progress reporter & periodic resume-state checkpointing
+    let prog_counters = chunk_counters.clone();
+    let prog_ranges = ranges.clone();
+    let prog_state_file = state_file.clone();
+    let prog_session = Arc::clone(&session_downloaded);
     let prog_done = Arc::clone(&done);
     let prog_app = app.clone();
+    let active_threads = chunks.len();
     let reporter = std::thread::spawn(move || {
+        let mut tick: u32 = 0;
         while !prog_done.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(100));
-            let dl = prog_downloaded.load(Ordering::Relaxed);
+            tick += 1;
+            let total_dl: u64 = prog_counters.iter().map(|c| c.load(Ordering::Relaxed)).sum();
+            let sess_dl = prog_session.load(Ordering::Relaxed);
             let elapsed = start_time.elapsed().as_secs_f64().max(0.05);
-            let speed = (dl as f64 / elapsed) as u64;
+            let speed = (sess_dl as f64 / elapsed) as u64;
             let pct = if total_size > 0 {
-                (dl as f64 / total_size as f64 * 100.0).min(100.0)
+                (total_dl as f64 / total_size as f64 * 100.0).min(100.0)
             } else {
                 0.0
             };
             let _ = prog_app.emit(
                 "update-progress",
                 UpdateProgress {
-                    downloaded: dl,
+                    downloaded: total_dl,
                     total: total_size,
                     percent: pct,
                     speed_bps: speed,
-                    threads,
+                    threads: active_threads,
                     stage: "downloading".into(),
                     file_path: None,
                 },
             );
+            // Checkpoint chunk offsets to disk every 500ms for crash/disconnect resume
+            if tick % 5 == 0 {
+                persist_state(&prog_state_file, total_size, &prog_ranges, &prog_counters);
+            }
         }
     });
 
-    let chunk_size = total_size.div_ceil(threads as u64);
     let mut errors: Vec<String> = Vec::new();
 
     std::thread::scope(|s| {
-        let mut handles = Vec::with_capacity(threads);
-        for i in 0..threads {
-            let start = i as u64 * chunk_size;
-            if start >= total_size {
-                break;
+        let mut handles = Vec::with_capacity(chunks.len());
+        for (i, chunk) in chunks.iter().enumerate() {
+            let chunk_len = chunk.end - chunk.start + 1;
+            if chunk.downloaded >= chunk_len {
+                continue; // Already finished in a previous session!
             }
-            let end = ((start + chunk_size).min(total_size)) - 1;
+            let resume_from = chunk.start + chunk.downloaded;
+            let end = chunk.end;
             let url_ref = final_url.as_str();
-            let dest_ref = dest.as_path();
-            let dl_counter = Arc::clone(&downloaded);
+            let part_ref = part_file.as_path();
+            let chunk_counter = Arc::clone(&chunk_counters[i]);
+            let sess_counter = Arc::clone(&session_downloaded);
             let client_clone = client.clone();
 
             handles.push(s.spawn(move || -> Result<(), String> {
                 let mut resp = client_clone
                     .get(url_ref)
                     .header(USER_AGENT, UA)
-                    .header(RANGE, format!("bytes={start}-{end}"))
+                    .header(RANGE, format!("bytes={resume_from}-{end}"))
                     .send()
                     .map_err(|e| format!("Chunk {i} request failed: {e}"))?;
 
@@ -289,9 +417,9 @@ fn download_multithreaded(
 
                 let mut out = OpenOptions::new()
                     .write(true)
-                    .open(dest_ref)
+                    .open(part_ref)
                     .map_err(|e| format!("Chunk {i} open failed: {e}"))?;
-                out.seek(SeekFrom::Start(start))
+                out.seek(SeekFrom::Start(resume_from))
                     .map_err(|e| format!("Chunk {i} seek failed: {e}"))?;
 
                 let mut buf = [0u8; 64 * 1024];
@@ -304,7 +432,8 @@ fn download_multithreaded(
                     }
                     out.write_all(&buf[..n])
                         .map_err(|e| format!("Chunk {i} write failed: {e}"))?;
-                    dl_counter.fetch_add(n as u64, Ordering::Relaxed);
+                    chunk_counter.fetch_add(n as u64, Ordering::Relaxed);
+                    sess_counter.fetch_add(n as u64, Ordering::Relaxed);
                 }
                 Ok(())
             }));
@@ -323,20 +452,26 @@ fn download_multithreaded(
     let _ = reporter.join();
 
     if !errors.is_empty() {
-        let _ = std::fs::remove_file(dest);
+        // Persist partial progress so next retry resumes seamlessly instead of restarting!
+        persist_state(&state_file, total_size, &ranges, &chunk_counters);
         return Err(errors.join("; "));
     }
 
+    // Atomically promote verified .part file into cached final installer
+    let _ = std::fs::remove_file(&state_file);
+    std::fs::rename(&part_file, dest)
+        .map_err(|e| format!("Failed to finalize update file: {e}"))?;
+
     let elapsed = start_time.elapsed().as_secs_f64().max(0.05);
-    let final_dl = downloaded.load(Ordering::Relaxed);
+    let sess_dl = session_downloaded.load(Ordering::Relaxed);
     let _ = app.emit(
         "update-progress",
         UpdateProgress {
-            downloaded: final_dl,
+            downloaded: total_size,
             total: total_size,
             percent: 100.0,
-            speed_bps: (final_dl as f64 / elapsed) as u64,
-            threads,
+            speed_bps: (sess_dl as f64 / elapsed) as u64,
+            threads: active_threads,
             stage: "installing".into(),
             file_path: Some(dest.to_string_lossy().to_string()),
         },
@@ -349,7 +484,7 @@ fn download_single(
     client: &Client,
     app: &AppHandle,
     url: &str,
-    dest: &PathBuf,
+    part_file: &PathBuf,
     total_size: u64,
 ) -> Result<(), String> {
     let mut resp = client
@@ -362,7 +497,7 @@ fn download_single(
         return Err(format!("Download returned HTTP {}", resp.status()));
     }
 
-    let mut out = File::create(dest).map_err(|e| format!("Failed to create file: {e}"))?;
+    let mut out = File::create(part_file).map_err(|e| format!("Failed to create file: {e}"))?;
     let mut buf = [0u8; 64 * 1024];
     let mut dl: u64 = 0;
     let start = Instant::now();
