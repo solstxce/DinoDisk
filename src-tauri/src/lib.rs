@@ -1,0 +1,425 @@
+use serde::{Deserialize, Serialize};
+mod hds;
+mod tray;
+use serde_json::Value;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::OnceLock;
+use tauri::{AppHandle, Manager, WindowEvent};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn smartctl_cmd(program: &PathBuf) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct SmartAttribute {
+    id: u32,
+    name: String,
+    value: Option<u64>,
+    worst: Option<u64>,
+    thresh: Option<u64>,
+    raw_value: Option<u64>,
+    raw_string: String,
+    when_failed: String,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct NvmeHealth {
+    critical_warning: u64,
+    temperature: Option<f64>,
+    percentage_used: Option<f64>,
+    media_errors: Option<u64>,
+    available_spare: Option<f64>,
+    data_units_written: Option<u64>,
+    data_units_read: Option<u64>,
+    power_cycles: Option<u64>,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DiskInfo {
+    device: String,
+    info_name: String,
+    dev_type: String,
+    protocol: String,
+    model: String,
+    family: String,
+    serial: String,
+    firmware: String,
+    capacity_bytes: Option<u64>,
+    rotation_rate: Option<i64>,
+    is_ssd: bool,
+    temperature: Option<f64>,
+    smart_passed: Option<bool>,
+    power_on_hours: Option<u64>,
+    power_cycles: Option<u64>,
+    attributes: Vec<SmartAttribute>,
+    nvme: Option<NvmeHealth>,
+    status: String,
+    error: Option<String>,
+}
+
+fn smartctl_path() -> &'static PathBuf {
+    static SMARTCTL: OnceLock<PathBuf> = OnceLock::new();
+    SMARTCTL.get_or_init(|| {
+        if let Ok(explicit) = std::env::var("DINODISK_SMARTCTL") {
+            return PathBuf::from(explicit);
+        }
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        // Prefer bundled smartctl shipped with the standalone DinoDisk installer
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.join("resources").join("smartmontools").join("smartctl.exe"));
+                candidates.push(dir.join("smartmontools").join("smartctl.exe"));
+                candidates.push(dir.join("smartctl.exe"));
+            }
+        }
+        candidates.push(PathBuf::from("smartctl"));
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            candidates.push(PathBuf::from(&home).join("scoop").join("shims").join("smartctl.exe"));
+        }
+        candidates.push(PathBuf::from("C:\\Program Files\\smartmontools\\smartctl.exe"));
+        candidates
+            .into_iter()
+            .find(|c| {
+                if c.is_file() {
+                    return true;
+                }
+                smartctl_cmd(c)
+                    .arg("--version")
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false)
+            })
+            .unwrap_or_else(|| PathBuf::from("smartctl"))
+    })
+}
+
+fn run_smartctl(args: &[&str]) -> Result<String, String> {
+    let out = smartctl_cmd(smartctl_path())
+        .args(args)
+        .output()
+        .map_err(|e| format!("failed to launch smartctl: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    // smartctl uses exit codes 0-7 as bitmask for detected conditions, so
+    // any non-empty stdout is a success; absence of it is an error.
+    if stdout.trim().is_empty() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("smartctl error: {}", stderr.trim()));
+    }
+    Ok(stdout)
+}
+
+fn as_f64(v: &Value) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_i64().map(|x| x as f64))
+}
+
+fn parse_ata_attributes(json: &Value) -> Vec<SmartAttribute> {
+    let mut attrs = Vec::new();
+    if let Some(table) = json
+        .pointer("/ata_smart_attributes/table")
+        .and_then(|t| t.as_array())
+    {
+        for a in table {
+            let raw = a.get("raw").unwrap_or(&Value::Null);
+            attrs.push(SmartAttribute {
+                id: a.get("id").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+                name: a
+                    .get("name")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                value: a.get("value").and_then(|x| x.as_u64()),
+                worst: a.get("worst").and_then(|x| x.as_u64()),
+                thresh: a.get("thresh").and_then(|x| x.as_u64()),
+                raw_value: raw.get("value").and_then(|x| x.as_u64()),
+                raw_string: raw
+                    .get("string")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                when_failed: a
+                    .get("when_failed")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            });
+        }
+    }
+    attrs
+}
+
+fn parse_nvme(json: &Value) -> Option<NvmeHealth> {
+    let log = json
+        .pointer("/nvme_smart_health_information_log")
+        .or_else(|| json.pointer("/nvme_smart_health_information_log/current"))?;
+    Some(NvmeHealth {
+        critical_warning: log
+            .get("critical_warning")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0),
+        temperature: as_f64(log.get("temperature")?).map(|t| t - 273.15),
+        percentage_used: as_f64(log.get("percentage_used")?),
+        media_errors: log.get("media_errors").and_then(|x| x.as_u64()),
+        available_spare: as_f64(log.get("available_spare")?),
+        data_units_written: log
+            .get("data_units_written")
+            .and_then(|x| x.as_u64()),
+        data_units_read: log.get("data_units_read").and_then(|x| x.as_u64()),
+        power_cycles: log.get("power_cycles").and_then(|x| x.as_u64()),
+    })
+}
+
+fn compute_status(disk: &mut DiskInfo) {
+    let mut status = "good".to_string();
+    if disk.smart_passed == Some(false) {
+        status = "critical".into();
+    } else if let Some(nvme) = &disk.nvme {
+        if nvme.critical_warning > 0 {
+            status = "critical".into();
+        } else if nvme.media_errors.unwrap_or(0) > 0
+            || nvme.percentage_used.unwrap_or(0.0) >= 90.0
+        {
+            status = "warning".into();
+        }
+    } else {
+        for a in &disk.attributes {
+            let raw = a.raw_value.unwrap_or(0);
+            if !a.when_failed.is_empty() {
+                status = "critical".into();
+                break;
+            }
+            if matches!(a.id, 5 | 197 | 198) && raw > 0 {
+                status = "warning".into();
+            }
+            if matches!(a.id, 187 | 188 | 196) && raw > 0 {
+                status = "warning".into();
+            }
+        }
+    }
+    if disk.error.is_some() && disk.attributes.is_empty() && disk.nvme.is_none() {
+        status = "unknown".into();
+    }
+    disk.status = status;
+}
+
+fn disk_is_nvme(json: &Value) -> bool {
+    json
+        .get("nvme_smart_health_information_log")
+        .is_some()
+        || json.get("device").and_then(|d| d.get("type")).and_then(|x| x.as_str()) == Some("nvme")
+}
+
+fn parse_detail(device: &Value, json: &Value, error: Option<String>) -> DiskInfo {
+    let rotation = json.get("rotation_rate").and_then(|x| x.as_i64());
+    let attributes = parse_ata_attributes(json);
+    let is_ssd = match rotation {
+        Some(0) => true,
+        Some(_) => false,
+        None => {
+            if disk_is_nvme(json) {
+                true
+            } else {
+                !attributes.iter().any(|a| matches!(a.id, 3 | 7 | 193))
+            }
+        }
+    };
+    let mut disk = DiskInfo {
+        device: device
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        info_name: device
+            .get("info_name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        dev_type: device
+            .get("type")
+            .and_then(|x| x.as_str())
+            .unwrap_or("ata")
+            .to_string(),
+        protocol: device
+            .get("protocol")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        model: json
+            .get("model_name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        family: json
+            .get("model_family")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        serial: json
+            .get("serial_number")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        firmware: json
+            .get("firmware_version")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        capacity_bytes: json.pointer("/user_capacity/bytes").and_then(|x| x.as_u64()),
+        rotation_rate: rotation,
+        is_ssd,
+        temperature: json
+            .pointer("/temperature/current")
+            .and_then(|x| x.as_f64()),
+        smart_passed: json.pointer("/smart_status/passed").and_then(|x| x.as_bool()),
+        power_on_hours: json
+            .pointer("/power_on_time/hours")
+            .and_then(|x| x.as_u64()),
+        power_cycles: json
+            .pointer("/power_cycle_count")
+            .and_then(|x| x.as_u64()),
+        attributes,
+        nvme: parse_nvme(json),
+        status: "unknown".into(),
+        error,
+    };
+    compute_status(&mut disk);
+    disk
+}
+
+pub(crate) fn scan_disks_inner() -> Result<Vec<DiskInfo>, String> {
+    let scan = run_smartctl(&["--scan", "--json"])?;
+    let json: Value =
+        serde_json::from_str(&scan).map_err(|e| format!("bad scan json: {e}"))?;
+
+    let devices: Vec<Value> = json
+        .get("devices")
+        .and_then(|d| d.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let mut disks = Vec::new();
+    std::thread::scope(|s| {
+        let handles: Vec<_> = devices
+            .iter()
+            .map(|device| {
+                s.spawn(move || {
+                    let name = device.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                    let dtype = device.get("type").and_then(|x| x.as_str()).unwrap_or("ata");
+                    let detail = run_smartctl(&["-a", "--json", "-d", dtype, name]);
+                    match detail {
+                        Ok(out) => match serde_json::from_str::<Value>(&out) {
+                            Ok(j) => parse_detail(device, &j, None),
+                            Err(e) => parse_detail(device, &Value::Null, Some(e.to_string())),
+                        },
+                        Err(e) => parse_detail(device, &Value::Null, Some(e)),
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            if let Ok(d) = h.join() {
+                disks.push(d);
+            }
+        }
+    });
+    Ok(disks)
+}
+
+#[tauri::command]
+fn scan_disks(app: AppHandle) -> Result<Vec<DiskInfo>, String> {
+    let disks = scan_disks_inner()?;
+    tray::sync_tray(&app, &disks);
+    Ok(disks)
+}
+
+#[derive(Deserialize)]
+struct TestArgs {
+    device: String,
+    dev_type: String,
+    kind: String,
+}
+
+#[tauri::command]
+fn run_self_test(args: TestArgs) -> Result<String, String> {
+    if !matches!(
+        args.kind.as_str(),
+        "short" | "long" | "conveyance" | "offline" | "abort"
+    ) {
+        return Err(format!("unknown test kind: {}", args.kind));
+    }
+    let out = run_smartctl(&["-t", &args.kind, "-d", &args.dev_type, &args.device])?;
+    Ok(out)
+}
+
+#[tauri::command]
+fn smartctl_version() -> Result<String, String> {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    if let Some(cached) = VERSION.get() {
+        return Ok(cached.clone());
+    }
+    let out = run_smartctl(&["--version"])?;
+    let ver = out
+        .lines()
+        .next()
+        .unwrap_or("smartctl")
+        .trim()
+        .to_string();
+    let _ = VERSION.set(ver.clone());
+    Ok(ver)
+}
+
+#[tauri::command]
+fn import_hds_history() -> Result<Vec<hds::HdsDaySample>, String> {
+    hds::parse_sta(&hds::default_sta_path())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            tray::init_tray(app.handle())?;
+
+            // Keep tray temperature badges fresh when the main window is hidden in tray
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                let is_visible = handle
+                    .get_webview_window("main")
+                    .and_then(|w| w.is_visible().ok())
+                    .unwrap_or(false);
+                if !is_visible {
+                    if let Ok(disks) = scan_disks_inner() {
+                        tray::sync_tray(&handle, &disks);
+                    }
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Minimize to system tray instead of exiting so tray temp widgets stay live
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let _ = window.hide();
+                api.prevent_close();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            scan_disks,
+            run_self_test,
+            smartctl_version,
+            import_hds_history
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

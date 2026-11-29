@@ -1,0 +1,600 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  Thermometer,
+  ShieldCheck,
+  ShieldAlert,
+  HardDrive,
+  Clock,
+  Activity,
+  Cpu,
+  Play,
+  Square,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { TempChart, ThermalGauge, PercentGauge } from "@/components/TempCharts";
+import { cn } from "@/lib/utils";
+import type { DiskInfo } from "@/types";
+import type { TempSample } from "@/lib/history";
+import {
+  formatCapacity,
+  formatHours,
+  formatNumber,
+  formatNvmeDataUnits,
+  keyAttribute,
+  statusMeta,
+  tempClass,
+  driveTypeLabel,
+} from "@/lib/format";
+
+function SpecRow({
+  label,
+  value,
+  mono = false,
+  highlight,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+  highlight?: "warn" | "danger";
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 border-b border-border/50 py-2 text-sm last:border-b-0">
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <span
+        className={cn(
+          "truncate text-right font-medium tabular-nums",
+          mono && "font-mono text-xs",
+          highlight === "warn" && "text-amber-400",
+          highlight === "danger" && "text-red-400",
+        )}
+        title={value}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function KpiCard({
+  icon: Icon,
+  label,
+  value,
+  sub,
+  badgeClass,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  value: string;
+  sub: string;
+  badgeClass?: string;
+}) {
+  return (
+    <div className="theme-card rounded-xl border border-border/80 bg-card p-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-muted-foreground">{label}</span>
+        <div
+          className={cn(
+            "flex h-7 w-7 items-center justify-center rounded-lg border border-border/70 bg-muted/40 text-muted-foreground",
+            badgeClass,
+          )}
+        >
+          <Icon className="h-3.5 w-3.5" />
+        </div>
+      </div>
+      <div className="mt-2 text-xl font-semibold tracking-tight tabular-nums text-foreground">
+        {value}
+      </div>
+      <div className="mt-0.5 truncate text-xs text-muted-foreground">{sub}</div>
+    </div>
+  );
+}
+
+export function DiskDetail({
+  disk,
+  samples,
+}: {
+  disk: DiskInfo;
+  samples: TempSample[];
+}) {
+  const status = statusMeta(disk);
+  const [tab, setTab] = useState("overview");
+  const [testMsg, setTestMsg] = useState<string | null>(null);
+  const [testBusy, setTestBusy] = useState(false);
+
+  // Reset tab if switching to a drive that doesn't support the currently open tab
+  useEffect(() => {
+    setTestMsg(null);
+    if (tab === "attributes" && disk.attributes.length === 0) {
+      setTab("overview");
+    } else if (tab === "nvme" && !disk.nvme) {
+      setTab("overview");
+    }
+  }, [disk.device, disk.attributes.length, disk.nvme, tab]);
+
+  async function startTest(kind: string) {
+    setTestBusy(true);
+    setTestMsg(null);
+    try {
+      const out = await invoke<string>("run_self_test", {
+        args: { device: disk.device, devType: disk.devType, kind },
+      });
+      setTestMsg(out.split("\n").slice(-6).join("\n").trim());
+    } catch (e) {
+      setTestMsg(String(e));
+    } finally {
+      setTestBusy(false);
+    }
+  }
+
+  const reallocated = keyAttribute(disk, 5);
+  const pending = keyAttribute(disk, 197);
+  const offlineUncorrectable = keyAttribute(disk, 198);
+  const reportedUncorrectable = keyAttribute(disk, 187);
+  const udmaCrc = keyAttribute(disk, 199);
+  const loadCycles = keyAttribute(disk, 193);
+
+  const SmartIcon = disk.smartPassed === false ? ShieldAlert : ShieldCheck;
+  const DriveIcon = disk.isSsd ? Cpu : HardDrive;
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border/70 pb-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-card text-foreground">
+            <DriveIcon className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="truncate text-lg font-semibold tracking-tight text-foreground">
+              {disk.model || disk.infoName || disk.device}
+            </h2>
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+              {disk.family && <span>{disk.family}</span>}
+              {disk.family && <span className="opacity-40">·</span>}
+              <span className="font-mono">{disk.device}</span>
+              <span className="opacity-40">·</span>
+              <span>{driveTypeLabel(disk)}</span>
+              {disk.serial && (
+                <>
+                  <span className="opacity-40">·</span>
+                  <span className="font-mono">S/N {disk.serial}</span>
+                </>
+              )}
+            </p>
+          </div>
+        </div>
+
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-semibold",
+            status.className,
+          )}
+        >
+          <span
+            className={cn(
+              "h-2 w-2 rounded-full",
+              disk.status === "good"
+                ? "bg-emerald-400"
+                : disk.status === "warning"
+                  ? "bg-amber-400"
+                  : disk.status === "critical"
+                    ? "bg-red-400"
+                    : "bg-zinc-400",
+            )}
+          />
+          {status.label}
+        </span>
+      </div>
+
+      {/* Tabs */}
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList className="bg-muted/50">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="temperature">Temperature</TabsTrigger>
+          <TabsTrigger value="attributes" disabled={disk.attributes.length === 0}>
+            Attributes
+            {disk.attributes.length > 0 && (
+              <span className="ml-1.5 rounded bg-background/70 px-1.5 py-0.2 text-[10px] text-muted-foreground tabular-nums">
+                {disk.attributes.length}
+              </span>
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="nvme" disabled={!disk.nvme}>
+            NVMe Health
+          </TabsTrigger>
+          <TabsTrigger value="tests">Self-tests</TabsTrigger>
+        </TabsList>
+
+        {/* OVERVIEW TAB */}
+        <TabsContent value="overview" className="mt-4 space-y-5">
+          {/* KPI Row */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <KpiCard
+              icon={Thermometer}
+              label="Temperature"
+              value={disk.temperature != null ? `${Math.round(disk.temperature)}°C` : "—"}
+              sub={
+                disk.temperature == null
+                  ? "Sensor unavailable"
+                  : disk.temperature >= 55
+                    ? "Hot — check airflow"
+                    : disk.temperature >= 45
+                      ? "Warm operating temp"
+                      : "Optimal thermal range"
+              }
+              badgeClass={tempClass(disk.temperature)}
+            />
+            <KpiCard
+              icon={SmartIcon}
+              label="SMART Health"
+              value={
+                disk.smartPassed
+                  ? "PASSED"
+                  : disk.smartPassed === false
+                    ? "FAILED"
+                    : "Unknown"
+              }
+              sub={
+                disk.nvme?.percentageUsed != null
+                  ? `${Math.round(disk.nvme.percentageUsed)}% drive wear used`
+                  : `${disk.attributes.length} SMART attributes`
+              }
+              badgeClass={status.className}
+            />
+            <KpiCard
+              icon={HardDrive}
+              label="Capacity"
+              value={formatCapacity(disk.capacityBytes)}
+              sub={
+                disk.isSsd
+                  ? `${driveTypeLabel(disk)} · Solid state`
+                  : disk.rotationRate
+                    ? `${formatNumber(disk.rotationRate)} RPM HDD`
+                    : "Spinning HDD"
+              }
+            />
+            <KpiCard
+              icon={Clock}
+              label="Power-On Time"
+              value={formatHours(disk.powerOnHours)}
+              sub={
+                disk.powerCycles != null
+                  ? `${formatNumber(disk.powerCycles)} power cycles`
+                  : "Cycle count unavailable"
+              }
+            />
+          </div>
+
+          {/* Charts Row */}
+          <div className="grid gap-4 lg:grid-cols-3">
+            <div className="theme-card rounded-xl border border-border/80 bg-card p-4 lg:col-span-2">
+              <div className="mb-3 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Activity className="h-4 w-4 text-muted-foreground" />
+                  <h3 className="text-sm font-medium text-foreground">Temperature Trend</h3>
+                </div>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {samples.length} sample{samples.length === 1 ? "" : "s"}
+                </span>
+              </div>
+              <TempChart samples={samples} current={disk.temperature} compact />
+            </div>
+
+            <div className="theme-card flex flex-col justify-between rounded-xl border border-border/80 bg-card p-4">
+              <div className="flex items-center gap-2">
+                <Thermometer className="h-4 w-4 text-muted-foreground" />
+                <h3 className="text-sm font-medium text-foreground">Thermal Gauge</h3>
+              </div>
+              <div className="my-auto py-1">
+                <ThermalGauge temperature={disk.temperature} />
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 border-t border-border/50 pt-3 text-center text-[11px]">
+                <div className="rounded-md bg-emerald-500/10 py-1 text-emerald-400">
+                  &lt;45°C
+                </div>
+                <div className="rounded-md bg-amber-500/10 py-1 text-amber-400">
+                  45–54°C
+                </div>
+                <div className="rounded-md bg-red-500/10 py-1 text-red-400">
+                  ≥55°C
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Drive Specifications */}
+          <div className="theme-card rounded-xl border border-border/80 bg-card p-4">
+            <h3 className="mb-2 text-sm font-medium text-foreground">Drive Specifications</h3>
+            <div className="grid gap-x-8 sm:grid-cols-2">
+              <div>
+                <SpecRow label="Serial Number" value={disk.serial || "—"} mono />
+                <SpecRow label="Firmware" value={disk.firmware || "—"} mono />
+                <SpecRow label="Protocol" value={disk.protocol || disk.devType} />
+              </div>
+              <div>
+                <SpecRow label="Interface" value={disk.infoName || "—"} mono />
+                <SpecRow
+                  label="Media Type"
+                  value={
+                    disk.isSsd
+                      ? "Solid State Drive"
+                      : disk.rotationRate
+                        ? `${formatNumber(disk.rotationRate)} RPM`
+                        : "Spinning (rate not reported)"
+                  }
+                />
+                <SpecRow label="Device Path" value={disk.device} mono />
+              </div>
+            </div>
+          </div>
+
+          {/* HDD Critical Counters */}
+          {!disk.isSsd && disk.attributes.length > 0 && (
+            <div className="theme-card rounded-xl border border-border/80 bg-card p-4">
+              <h3 className="mb-2 text-sm font-medium text-foreground">
+                Mechanical &amp; Sector Health
+              </h3>
+              <div className="grid gap-x-8 sm:grid-cols-2">
+                <div>
+                  <SpecRow
+                    label="Reallocated sectors"
+                    value={formatNumber(reallocated)}
+                    highlight={reallocated && reallocated > 0 ? "danger" : undefined}
+                  />
+                  <SpecRow
+                    label="Pending sectors"
+                    value={formatNumber(pending)}
+                    highlight={pending && pending > 0 ? "warn" : undefined}
+                  />
+                  <SpecRow
+                    label="Offline uncorrectable"
+                    value={formatNumber(offlineUncorrectable)}
+                    highlight={
+                      offlineUncorrectable && offlineUncorrectable > 0 ? "danger" : undefined
+                    }
+                  />
+                </div>
+                <div>
+                  <SpecRow
+                    label="Reported uncorrectable"
+                    value={formatNumber(reportedUncorrectable)}
+                    highlight={
+                      reportedUncorrectable && reportedUncorrectable > 0 ? "warn" : undefined
+                    }
+                  />
+                  <SpecRow label="UDMA CRC errors" value={formatNumber(udmaCrc)} />
+                  <SpecRow label="Load cycle count" value={formatNumber(loadCycles)} />
+                </div>
+              </div>
+            </div>
+          )}
+        </TabsContent>
+
+        {/* TEMPERATURE TAB */}
+        <TabsContent value="temperature" className="mt-4">
+          <div className="theme-card rounded-xl border border-border/80 bg-card p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-medium text-foreground">Temperature History</h3>
+                <p className="text-xs text-muted-foreground">
+                  Interactive thermal timeline from live refreshes and imported HDS logs. Scroll or drag to zoom.
+                </p>
+              </div>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {samples.length} total sample{samples.length === 1 ? "" : "s"}
+              </span>
+            </div>
+            <TempChart samples={samples} current={disk.temperature} />
+          </div>
+        </TabsContent>
+
+        {/* ATTRIBUTES TAB */}
+        <TabsContent value="attributes" className="mt-4">
+          <div className="theme-card overflow-hidden rounded-xl border border-border/80 bg-card">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="w-14">ID</TableHead>
+                  <TableHead>Attribute</TableHead>
+                  <TableHead className="text-right">Value</TableHead>
+                  <TableHead className="text-right">Worst</TableHead>
+                  <TableHead className="text-right">Thresh</TableHead>
+                  <TableHead className="text-right">Raw</TableHead>
+                  <TableHead>Raw String</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {disk.attributes.map((a) => {
+                  const failing = Boolean(a.whenFailed && a.whenFailed !== "-");
+                  return (
+                    <TableRow
+                      key={a.id}
+                      className={cn(failing && "bg-red-500/10 hover:bg-red-500/15")}
+                    >
+                      <TableCell className="font-mono text-xs text-muted-foreground">
+                        {a.id}
+                      </TableCell>
+                      <TableCell className="font-medium">
+                        {a.name}
+                        {failing && (
+                          <Badge
+                            variant="outline"
+                            className="ml-2 border-red-500/40 text-red-400"
+                          >
+                            {a.whenFailed}
+                          </Badge>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {a.value ?? "—"}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {a.worst ?? "—"}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {a.thresh ?? "—"}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {formatNumber(a.rawValue)}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-muted-foreground">
+                        {a.rawString}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        </TabsContent>
+
+        {/* NVME TAB */}
+        <TabsContent value="nvme" className="mt-4 space-y-4">
+          {disk.nvme && (
+            <>
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="theme-card rounded-xl border border-border/80 bg-card p-4">
+                  <h3 className="text-center text-xs font-medium text-muted-foreground">
+                    Temperature
+                  </h3>
+                  <ThermalGauge temperature={disk.nvme.temperature} />
+                </div>
+                <div className="theme-card rounded-xl border border-border/80 bg-card p-4">
+                  <h3 className="text-center text-xs font-medium text-muted-foreground">
+                    Drive Wear
+                  </h3>
+                  <PercentGauge
+                    value={disk.nvme.percentageUsed}
+                    label="Wear Used"
+                    invertHealth
+                  />
+                </div>
+                <div className="theme-card rounded-xl border border-border/80 bg-card p-4">
+                  <h3 className="text-center text-xs font-medium text-muted-foreground">
+                    Spare Capacity
+                  </h3>
+                  <PercentGauge
+                    value={disk.nvme.availableSpare}
+                    label="Available Spare"
+                    invertHealth={false}
+                  />
+                </div>
+              </div>
+
+              <div className="theme-card rounded-xl border border-border/80 bg-card p-4">
+                <h3 className="mb-2 text-sm font-medium text-foreground">NVMe Telemetry</h3>
+                <div className="grid gap-x-8 sm:grid-cols-2">
+                  <div>
+                    <SpecRow
+                      label="Critical warning"
+                      value={disk.nvme.criticalWarning.toString()}
+                      highlight={disk.nvme.criticalWarning > 0 ? "danger" : undefined}
+                    />
+                    <SpecRow
+                      label="Media errors"
+                      value={formatNumber(disk.nvme.mediaErrors)}
+                      highlight={
+                        disk.nvme.mediaErrors && disk.nvme.mediaErrors > 0
+                          ? "danger"
+                          : undefined
+                      }
+                    />
+                    <SpecRow
+                      label="Power cycles"
+                      value={formatNumber(disk.nvme.powerCycles)}
+                    />
+                  </div>
+                  <div>
+                    <SpecRow
+                      label="Data written"
+                      value={formatNvmeDataUnits(disk.nvme.dataUnitsWritten)}
+                    />
+                    <SpecRow
+                      label="Data read"
+                      value={formatNvmeDataUnits(disk.nvme.dataUnitsRead)}
+                    />
+                    <SpecRow
+                      label="Raw units (W / R)"
+                      value={`${formatNumber(disk.nvme.dataUnitsWritten)} / ${formatNumber(disk.nvme.dataUnitsRead)}`}
+                      mono
+                    />
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </TabsContent>
+
+        {/* SELF-TESTS TAB */}
+        <TabsContent value="tests" className="mt-4">
+          <div className="theme-card rounded-xl border border-border/80 bg-card p-4">
+            <h3 className="text-sm font-medium text-foreground">Hardware Self-Tests</h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Self-tests execute directly on the drive controller and are non-destructive. Short
+              tests finish in a few minutes; extended tests scan the entire surface and may take
+              hours on large HDDs.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={testBusy}
+                onClick={() => startTest("short")}
+              >
+                <Play className="h-3.5 w-3.5" />
+                Short test
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={testBusy}
+                onClick={() => startTest("long")}
+              >
+                <Play className="h-3.5 w-3.5" />
+                Extended test
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={testBusy}
+                onClick={() => startTest("conveyance")}
+              >
+                <Play className="h-3.5 w-3.5" />
+                Conveyance test
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={testBusy}
+                onClick={() => startTest("abort")}
+                className="text-muted-foreground hover:text-destructive"
+              >
+                <Square className="h-3.5 w-3.5" />
+                Abort running test
+              </Button>
+            </div>
+            {testBusy && (
+              <p className="mt-3 text-xs text-muted-foreground">Sending command to drive…</p>
+            )}
+            {testMsg && (
+              <pre className="mt-3 overflow-x-auto rounded-lg border border-border/70 bg-background/80 p-3 font-mono text-xs text-foreground/90">
+                {testMsg}
+              </pre>
+            )}
+          </div>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
