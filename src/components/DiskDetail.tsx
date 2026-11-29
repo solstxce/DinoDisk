@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Thermometer,
@@ -12,8 +12,6 @@ import {
   Square,
   GripVertical,
   Columns3,
-  Maximize2,
-  Minimize2,
   SlidersHorizontal,
   RotateCcw,
 } from "lucide-react";
@@ -35,12 +33,13 @@ import type { TempSample } from "@/lib/history";
 import {
   LAYOUT_PRESETS,
   TILE_LABELS,
+  clampHeight,
+  clampSpan,
   cycleTileSpan,
   reorderTiles,
   type LayoutPresetId,
   type TileConfig,
   type TileId,
-  type TileSpan,
 } from "@/lib/layout";
 import {
   formatCapacity,
@@ -116,30 +115,16 @@ function KpiCard({
   );
 }
 
-function spanClass(span: TileSpan): string {
-  switch (span) {
-    case 4:
-      return "col-span-12 lg:col-span-4";
-    case 6:
-      return "col-span-12 lg:col-span-6";
-    case 8:
-      return "col-span-12 lg:col-span-8";
-    default:
-      return "col-span-12";
-  }
-}
+type ResizeAxis = "x" | "y" | "xy";
 
-function spanLabel(span: TileSpan): string {
-  switch (span) {
-    case 4:
-      return "1/3";
-    case 6:
-      return "1/2";
-    case 8:
-      return "2/3";
-    default:
-      return "Full";
-  }
+interface ActiveResize {
+  tileId: TileId;
+  axis: ResizeAxis;
+  startX: number;
+  startY: number;
+  startSpan: number;
+  startHeight: number;
+  colWidth: number;
 }
 
 interface DiskDetailProps {
@@ -166,8 +151,77 @@ export function DiskDetail({
   const [editMode, setEditMode] = useState(false);
   const [dragId, setDragId] = useState<TileId | null>(null);
   const [overId, setOverId] = useState<TileId | null>(null);
+  const [resizing, setResizing] = useState<ActiveResize | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const tilesRef = useRef(tiles);
+  tilesRef.current = tiles;
   const [testMsg, setTestMsg] = useState<string | null>(null);
   const [testBusy, setTestBusy] = useState(false);
+
+  // Live mouse-drag tile resizing (right edge, bottom edge, bottom-right corner)
+  useEffect(() => {
+    if (!resizing) return;
+
+    const cursor =
+      resizing.axis === "x"
+        ? "ew-resize"
+        : resizing.axis === "y"
+          ? "ns-resize"
+          : "nwse-resize";
+    document.body.style.cursor = cursor;
+    document.body.style.userSelect = "none";
+
+    const onMove = (e: MouseEvent) => {
+      const dx = e.clientX - resizing.startX;
+      const dy = e.clientY - resizing.startY;
+
+      const next = tilesRef.current.map((t) => {
+        if (t.id !== resizing.tileId) return t;
+        const updated = { ...t };
+        if (resizing.axis === "x" || resizing.axis === "xy") {
+          const deltaCols = Math.round(dx / Math.max(40, resizing.colWidth));
+          updated.span = clampSpan(resizing.startSpan + deltaCols);
+        }
+        if (resizing.axis === "y" || resizing.axis === "xy") {
+          updated.heightPx = clampHeight(resizing.startHeight + dy);
+        }
+        return updated;
+      });
+      onTilesChange(next);
+    };
+
+    const onUp = () => setResizing(null);
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [resizing, onTilesChange]);
+
+  function beginResize(
+    e: React.MouseEvent,
+    tile: TileConfig,
+    axis: ResizeAxis,
+    tileEl: HTMLElement | null,
+  ) {
+    e.preventDefault();
+    e.stopPropagation();
+    const gridW = gridRef.current?.getBoundingClientRect().width ?? 960;
+    const rect = tileEl?.getBoundingClientRect();
+    setResizing({
+      tileId: tile.id,
+      axis,
+      startX: e.clientX,
+      startY: e.clientY,
+      startSpan: tile.span,
+      startHeight: tile.heightPx ?? Math.round(rect?.height ?? 280),
+      colWidth: gridW / 12,
+    });
+  }
 
   useEffect(() => {
     setTestMsg(null);
@@ -275,7 +329,7 @@ export function DiskDetail({
       case "temp-chart":
         return (
           <div className="theme-card flex h-full flex-col rounded-xl border border-border/80 bg-card p-4">
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex shrink-0 items-center justify-between">
               <div className="flex items-center gap-2">
                 <Activity className="h-4 w-4 text-muted-foreground" />
                 <h3 className="text-sm font-medium text-foreground">Temperature Trend</h3>
@@ -284,12 +338,12 @@ export function DiskDetail({
                 {samples.length} sample{samples.length === 1 ? "" : "s"}
               </span>
             </div>
-            <div className="flex-1">
+            <div className="min-h-0 flex-1">
               <TempChart
                 samples={samples}
                 current={disk.temperature}
-                compact={!tile.tall}
-                tall={Boolean(tile.tall)}
+                compact={!tile.heightPx}
+                fillHeight={Boolean(tile.heightPx)}
               />
             </div>
           </div>
@@ -566,28 +620,34 @@ export function DiskDetail({
           )}
         </div>
 
-        {/* OVERVIEW TAB — Modular 12-Column Readjustable Tile Grid */}
+        {/* OVERVIEW TAB — Modular 12-Column Dynamically Resizable Tile Grid */}
         <TabsContent value="overview" className="mt-4">
           {editMode && (
             <div className="mb-3 flex items-center justify-between rounded-lg border border-dashed border-primary/50 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
               <span>
-                Drag any tile to reorder, click width badges (<strong className="text-foreground">1/3 · 1/2 · 2/3 · Full</strong>) to resize, or toggle chart height.
+                Drag any tile to reorder, or grab any tile&apos;s <strong className="text-foreground">right edge, bottom edge, or bottom-right corner</strong> to resize freely. Double-click the corner to reset height.
               </span>
             </div>
           )}
 
-          <div className="grid grid-cols-12 gap-4">
+          <div ref={gridRef} className="grid grid-cols-12 gap-4">
             {tiles.map((tile) => {
               const isDragging = dragId === tile.id;
               const isDropTarget = overId === tile.id && dragId != null && dragId !== tile.id;
+              const isThisResizing = resizing?.tileId === tile.id;
+              const tileStyle: CSSProperties = {
+                ["--tile-span" as string]: tile.span,
+                ...(tile.heightPx ? { height: `${tile.heightPx}px` } : {}),
+              };
 
               return (
                 <div
                   key={tile.id}
-                  draggable={editMode}
+                  style={tileStyle}
+                  draggable={editMode && !resizing}
                   onDragStart={() => setDragId(tile.id)}
                   onDragOver={(e) => {
-                    if (!editMode) return;
+                    if (!editMode || resizing) return;
                     e.preventDefault();
                     if (overId !== tile.id) setOverId(tile.id);
                   }}
@@ -607,39 +667,34 @@ export function DiskDetail({
                     setOverId(null);
                   }}
                   className={cn(
-                    "relative transition-all",
-                    spanClass(tile.span),
+                    "group/tile relative col-span-12 flex flex-col transition-shadow lg:[grid-column:span_var(--tile-span)/span_var(--tile-span)]",
                     editMode && "cursor-grab active:cursor-grabbing",
-                    isDragging && "opacity-45 scale-[0.99]",
+                    isDragging && "scale-[0.99] opacity-45",
                     isDropTarget && "rounded-xl ring-2 ring-primary ring-offset-2 ring-offset-background",
+                    isThisResizing && "z-20 rounded-xl ring-2 ring-primary/80",
                   )}
                 >
                   {editMode && (
-                    <div className="mb-1.5 flex items-center justify-between rounded-lg border border-border/80 bg-muted/60 px-2.5 py-1 text-[11px]">
+                    <div className="mb-1.5 flex shrink-0 items-center justify-between rounded-lg border border-border/80 bg-muted/60 px-2.5 py-1 text-[11px]">
                       <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                         <GripVertical className="h-3.5 w-3.5 text-muted-foreground" />
                         {TILE_LABELS[tile.id]}
                       </span>
                       <div className="flex items-center gap-1">
-                        {tile.id === "temp-chart" && (
+                        {tile.heightPx && (
                           <button
                             type="button"
                             onClick={() =>
                               onTilesChange(
                                 tiles.map((t) =>
-                                  t.id === tile.id ? { ...t, tall: !t.tall } : t,
+                                  t.id === tile.id ? { ...t, heightPx: undefined } : t,
                                 ),
                               )
                             }
-                            className="inline-flex items-center gap-1 rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-background"
-                            title="Toggle chart height"
+                            className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:text-foreground"
+                            title="Reset to auto height"
                           >
-                            {tile.tall ? (
-                              <Minimize2 className="h-2.5 w-2.5" />
-                            ) : (
-                              <Maximize2 className="h-2.5 w-2.5" />
-                            )}
-                            {tile.tall ? "Tall" : "Normal"}
+                            {tile.heightPx}px ×
                           </button>
                         )}
                         <button
@@ -651,17 +706,85 @@ export function DiskDetail({
                               ),
                             )
                           }
-                          className="inline-flex items-center gap-1 rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-background"
+                          className="inline-flex items-center gap-1 rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-foreground hover:bg-background"
                           title="Cycle tile width"
                         >
                           <Columns3 className="h-2.5 w-2.5" />
-                          {spanLabel(tile.span)}
+                          {tile.span}/12
                         </button>
                       </div>
                     </div>
                   )}
 
-                  {renderTileContent(tile)}
+                  <div className="min-h-0 flex-1 overflow-hidden">
+                    {renderTileContent(tile)}
+                  </div>
+
+                  {/* Live dimension readout pill while dragging */}
+                  {isThisResizing && (
+                    <div className="pointer-events-none absolute right-3 top-3 z-30 rounded-md border border-primary/40 bg-popover/95 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-foreground shadow-md">
+                      {tile.span}/12 cols{tile.heightPx ? ` · ${tile.heightPx}px` : ""}
+                    </div>
+                  )}
+
+                  {/* Right-edge horizontal resize handle */}
+                  <div
+                    onMouseDown={(e) =>
+                      beginResize(e, tile, "x", e.currentTarget.parentElement)
+                    }
+                    title="Drag right edge to resize width"
+                    className={cn(
+                      "absolute inset-y-3 -right-1.5 z-20 hidden w-3 cursor-ew-resize items-center justify-center lg:flex",
+                      "opacity-0 transition-opacity group-hover/tile:opacity-100",
+                      (editMode || isThisResizing) && "opacity-100",
+                    )}
+                  >
+                    <span className="h-8 w-1 rounded-full bg-border transition-colors hover:bg-primary" />
+                  </div>
+
+                  {/* Bottom-edge vertical resize handle */}
+                  <div
+                    onMouseDown={(e) =>
+                      beginResize(e, tile, "y", e.currentTarget.parentElement)
+                    }
+                    onDoubleClick={() =>
+                      onTilesChange(
+                        tiles.map((t) =>
+                          t.id === tile.id ? { ...t, heightPx: undefined } : t,
+                        ),
+                      )
+                    }
+                    title="Drag bottom edge to resize height (double-click to auto)"
+                    className={cn(
+                      "absolute inset-x-4 -bottom-1.5 z-20 flex h-3 cursor-ns-resize items-center justify-center",
+                      "opacity-0 transition-opacity group-hover/tile:opacity-100",
+                      (editMode || isThisResizing) && "opacity-100",
+                    )}
+                  >
+                    <span className="h-1 w-10 rounded-full bg-border transition-colors hover:bg-primary" />
+                  </div>
+
+                  {/* Bottom-right corner diagonal resize grip */}
+                  <div
+                    onMouseDown={(e) =>
+                      beginResize(e, tile, "xy", e.currentTarget.parentElement)
+                    }
+                    onDoubleClick={() =>
+                      onTilesChange(
+                        tiles.map((t) =>
+                          t.id === tile.id ? { ...t, heightPx: undefined } : t,
+                        ),
+                      )
+                    }
+                    title="Drag corner to resize width & height (double-click to reset height)"
+                    className={cn(
+                      "absolute -bottom-1 -right-1 z-30 flex h-4 w-4 cursor-nwse-resize items-end justify-end p-0.5",
+                      "opacity-0 transition-opacity group-hover/tile:opacity-100",
+                      (editMode || isThisResizing) && "opacity-100",
+                    )}
+                  >
+                    <span className="h-2.5 w-2.5 rounded-br-sm border-b-2 border-r-2 border-muted-foreground/70 transition-colors hover:border-primary" />
+                  </div>
                 </div>
               );
             })}

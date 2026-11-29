@@ -165,11 +165,13 @@ export function TempChart({
   current,
   compact = false,
   tall = false,
+  fillHeight = false,
 }: {
   samples: TempSample[];
   current: number | null;
   compact?: boolean;
   tall?: boolean;
+  fillHeight?: boolean;
 }) {
   const [range, setRange] = useState<RangeKey>("all");
   const isDark = useIsDark();
@@ -443,8 +445,8 @@ export function TempChart({
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className={cn("space-y-3", fillHeight && "flex h-full flex-col")}>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         {stats && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/30 px-2 py-1 tabular-nums">
@@ -484,7 +486,13 @@ export function TempChart({
       <div
         className={cn(
           "w-full rounded-xl border border-border/70 bg-card/60 p-2",
-          tall ? "h-80" : compact ? "h-52" : "h-72",
+          fillHeight
+            ? "min-h-[160px] flex-1"
+            : tall
+              ? "h-80"
+              : compact
+                ? "h-52"
+                : "h-72",
         )}
       >
         <EChart option={option} />
