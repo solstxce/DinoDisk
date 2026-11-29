@@ -13,10 +13,15 @@ import {
   Minimize2,
   PanelLeftClose,
   PanelLeftOpen,
+  ArrowUpCircle,
 } from "lucide-react";
 import { DiskCard } from "@/components/DiskCard";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
-import { SettingsDrawer } from "@/components/SettingsDrawer";
+import {
+  SettingsDrawer,
+  type UpdateInfo,
+  type UpdateProgress,
+} from "@/components/SettingsDrawer";
 import { mergeHdsHistory, recordTemps, tempSeries, type TempSample } from "@/lib/history";
 import {
   loadLayoutState,
@@ -46,7 +51,51 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [layout, setLayout] = useState<LayoutState>(loadLayoutState);
   const [resizingSidebar, setResizingSidebar] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateDownloading, setUpdateDownloading] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const checkForUpdate = useCallback(async (silent = false) => {
+    setUpdateChecking(true);
+    if (!silent) setUpdateError(null);
+    try {
+      const info = await invoke<UpdateInfo>("check_for_update");
+      setUpdateInfo(info);
+    } catch (e) {
+      if (!silent) setUpdateError(String(e));
+    } finally {
+      setUpdateChecking(false);
+    }
+  }, []);
+
+  const installUpdate = useCallback(async () => {
+    if (!updateInfo?.assetUrl || !updateInfo?.assetName) return;
+    setUpdateDownloading(true);
+    setUpdateError(null);
+    setUpdateProgress({
+      downloaded: 0,
+      total: updateInfo.assetSize ?? 0,
+      percent: 0,
+      speedBps: 0,
+      threads: 6,
+      stage: "downloading",
+      filePath: null,
+    });
+    try {
+      await invoke<string>("download_and_install_update", {
+        assetUrl: updateInfo.assetUrl,
+        assetName: updateInfo.assetName,
+        assetSize: updateInfo.assetSize,
+      });
+    } catch (e) {
+      setUpdateError(String(e));
+    } finally {
+      setUpdateDownloading(false);
+    }
+  }, [updateInfo]);
 
   useEffect(() => {
     saveLayoutState(layout);
@@ -178,12 +227,19 @@ export default function App() {
     const unlistenRefresh = listen("tray-refresh", () => {
       scan();
     });
+    const unlistenUpdate = listen<UpdateProgress>("update-progress", (event) => {
+      setUpdateProgress(event.payload);
+    });
+
+    // Silent background update check on startup
+    checkForUpdate(true);
 
     return () => {
       unlistenSelect.then((fn) => fn());
       unlistenRefresh.then((fn) => fn());
+      unlistenUpdate.then((fn) => fn());
     };
-  }, [scan]);
+  }, [scan, checkForUpdate]);
 
   useEffect(() => {
     if (timer.current) clearInterval(timer.current);
@@ -267,6 +323,18 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2">
+          {updateInfo?.updateAvailable && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setSettingsOpen(true)}
+              className="gap-1.5 border-emerald-500/40 bg-emerald-500/10 text-xs text-emerald-400 hover:bg-emerald-500/20 hover:text-emerald-300"
+            >
+              <ArrowUpCircle className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Update v{updateInfo.latestVersion}</span>
+            </Button>
+          )}
+
           <ThemeSwitcher />
 
           <Button size="sm" variant="outline" onClick={() => scan()} disabled={loading}>
@@ -454,6 +522,13 @@ export default function App() {
         onSelectPreset={handleSelectPreset}
         onResetLayout={handleResetLayout}
         version={version}
+        updateInfo={updateInfo}
+        updateChecking={updateChecking}
+        updateDownloading={updateDownloading}
+        updateProgress={updateProgress}
+        updateError={updateError}
+        onCheckUpdate={() => checkForUpdate(false)}
+        onInstallUpdate={installUpdate}
       />
     </div>
   );

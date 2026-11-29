@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 mod hds;
 mod tray;
+mod updater;
 use serde_json::Value;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -400,6 +401,27 @@ fn import_hds_history() -> Result<Vec<hds::HdsDaySample>, String> {
     hds::parse_sta(&hds::default_sta_path())
 }
 
+#[tauri::command]
+async fn check_for_update() -> Result<updater::UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(updater::check_update_inner)
+        .await
+        .map_err(|e| format!("Update check failed: {e}"))?
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: AppHandle,
+    asset_url: String,
+    asset_name: String,
+    asset_size: Option<u64>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        updater::download_and_install_inner(app, asset_url, asset_name, asset_size)
+    })
+    .await
+    .map_err(|e| format!("Update download failed: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -434,7 +456,9 @@ pub fn run() {
             scan_disks,
             run_self_test,
             smartctl_version,
-            import_hds_history
+            import_hds_history,
+            check_for_update,
+            download_and_install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
