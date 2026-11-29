@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "dinodisk",
+  "productName": "DinoDisk",
   "version": "0.0.2",
   "identifier": "com.admin.dinodisk",
   "build": {

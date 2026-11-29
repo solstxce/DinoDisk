@@ -1,7 +1,7 @@
 [package]
 name = "dinodisk"
 version = "0.0.2"
-description = "A Tauri App"
+description = "DinoDisk — Drive health & thermal monitor"
 authors = ["you"]
 edition = "2024"
 
