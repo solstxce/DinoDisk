@@ -224,7 +224,10 @@ fn compute_status(disk: &mut DiskInfo) {
             }
         }
     }
-    if disk.error.is_some() && disk.attributes.is_empty() && disk.nvme.is_none() {
+    if (disk.error.is_some() || disk.smart_passed.is_none())
+        && disk.attributes.is_empty()
+        && disk.nvme.is_none()
+    {
         status = "unknown".into();
     }
     disk.status = status;
@@ -246,8 +249,17 @@ fn parse_detail(device: &Value, json: &Value, error: Option<String>) -> DiskInfo
         None => {
             if disk_is_nvme(json) {
                 true
-            } else {
+            } else if !attributes.is_empty() {
+                // Only infer SSD from ATA attributes when attributes were actually read
                 !attributes.iter().any(|a| matches!(a.id, 3 | 7 | 193))
+            } else {
+                // Default to false (HDD) until OS metadata confirms SSD; never mislabel unreadable SATA HDDs as SSD
+                let model_upper = json
+                    .get("model_name")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_ascii_uppercase();
+                model_upper.contains("SSD") || model_upper.contains("NVME")
             }
         }
     };
@@ -327,19 +339,30 @@ fn parse_detail(device: &Value, json: &Value, error: Option<String>) -> DiskInfo
 }
 
 #[cfg(windows)]
-fn windows_disk_sizes() -> &'static std::collections::HashMap<String, u64> {
-    static SIZES: OnceLock<std::collections::HashMap<String, u64>> = OnceLock::new();
-    SIZES.get_or_init(|| {
+#[derive(Clone)]
+struct WinDiskMeta {
+    size: Option<u64>,
+    is_ssd: Option<bool>,
+    spindle_speed: Option<i64>,
+}
+
+#[cfg(windows)]
+fn windows_disk_meta() -> &'static std::collections::HashMap<String, WinDiskMeta> {
+    static META: OnceLock<std::collections::HashMap<String, WinDiskMeta>> = OnceLock::new();
+    META.get_or_init(|| {
         let mut map = std::collections::HashMap::new();
         let mut cmd = Command::new("powershell");
         cmd.creation_flags(CREATE_NO_WINDOW);
+        let ps_script = r#"
+$pd = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Select-Object SerialNumber,FriendlyName,Size,MediaType,SpindleSpeed)
+if ($pd.Count -gt 0) {
+  $pd | ConvertTo-Json -Compress
+} else {
+  @(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue | Select-Object SerialNumber,@{N='FriendlyName';E={$_.Model}},Size,@{N='MediaType';E={''}},@{N='SpindleSpeed';E={0}}) | ConvertTo-Json -Compress
+}
+"#;
         let out = cmd
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Get-CimInstance Win32_DiskDrive | Select-Object SerialNumber,Model,Size | ConvertTo-Json -Compress",
-            ])
+            .args(["-NoProfile", "-NonInteractive", "-Command", ps_script])
             .output();
         let Ok(out) = out else {
             return map;
@@ -353,19 +376,41 @@ fn windows_disk_sizes() -> &'static std::collections::HashMap<String, u64> {
             _ => Vec::new(),
         };
         for item in items {
-            let Some(size) = item.get("Size").and_then(|v| v.as_u64()) else {
-                continue;
+            let size = item.get("Size").and_then(|v| v.as_u64());
+            let media_str = item
+                .get("MediaType")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_uppercase();
+            let media_num = item.get("MediaType").and_then(|v| v.as_u64());
+            // MSFT_PhysicalDisk MediaType: 3 = HDD, 4 = SSD
+            let is_ssd = if media_str == "SSD" || media_num == Some(4) {
+                Some(true)
+            } else if media_str == "HDD" || media_num == Some(3) {
+                Some(false)
+            } else {
+                None
+            };
+            let spindle_speed = item
+                .get("SpindleSpeed")
+                .and_then(|v| v.as_i64())
+                .filter(|&rpm| rpm > 0 && rpm < 100_000);
+
+            let meta = WinDiskMeta {
+                size,
+                is_ssd,
+                spindle_speed,
             };
             if let Some(serial) = item.get("SerialNumber").and_then(|v| v.as_str()) {
                 let key = serial.trim().to_ascii_uppercase();
                 if !key.is_empty() {
-                    map.insert(format!("S:{key}"), size);
+                    map.insert(format!("S:{key}"), meta.clone());
                 }
             }
-            if let Some(model) = item.get("Model").and_then(|v| v.as_str()) {
+            if let Some(model) = item.get("FriendlyName").and_then(|v| v.as_str()) {
                 let key = model.trim().to_ascii_uppercase();
                 if !key.is_empty() {
-                    map.insert(format!("M:{key}"), size);
+                    map.insert(format!("M:{key}"), meta);
                 }
             }
         }
@@ -374,21 +419,27 @@ fn windows_disk_sizes() -> &'static std::collections::HashMap<String, u64> {
 }
 
 fn fill_missing_capacities(disks: &mut [DiskInfo]) {
-    if !disks.iter().any(|d| d.capacity_bytes.is_none()) {
-        return;
-    }
-
     #[cfg(windows)]
     {
-        let sizes = windows_disk_sizes();
+        let meta_map = windows_disk_meta();
         for d in disks.iter_mut() {
-            if d.capacity_bytes.is_some() {
-                continue;
-            }
             let serial_key = format!("S:{}", d.serial.trim().to_ascii_uppercase());
             let model_key = format!("M:{}", d.model.trim().to_ascii_uppercase());
-            if let Some(&sz) = sizes.get(&serial_key).or_else(|| sizes.get(&model_key)) {
-                d.capacity_bytes = Some(sz);
+            if let Some(meta) = meta_map.get(&serial_key).or_else(|| meta_map.get(&model_key)) {
+                if d.capacity_bytes.is_none() {
+                    d.capacity_bytes = meta.size;
+                }
+                // Authoritative OS MediaType overrides heuristic when smartctl didn't report rotation_rate
+                if d.rotation_rate.is_none() && d.protocol != "NVMe" {
+                    if let Some(ssd) = meta.is_ssd {
+                        d.is_ssd = ssd;
+                    }
+                }
+                if d.rotation_rate.is_none() {
+                    if let Some(rpm) = meta.spindle_speed {
+                        d.rotation_rate = Some(rpm);
+                    }
+                }
             }
         }
     }
@@ -396,14 +447,23 @@ fn fill_missing_capacities(disks: &mut [DiskInfo]) {
     #[cfg(target_os = "linux")]
     {
         for d in disks.iter_mut() {
-            if d.capacity_bytes.is_some() {
-                continue;
-            }
             if let Some(dev_name) = d.device.rsplit('/').next() {
-                let sys_path = format!("/sys/block/{dev_name}/size");
-                if let Ok(raw) = std::fs::read_to_string(sys_path) {
-                    if let Ok(sectors) = raw.trim().parse::<u64>() {
-                        d.capacity_bytes = Some(sectors.saturating_mul(512));
+                if d.capacity_bytes.is_none() {
+                    let sys_path = format!("/sys/block/{dev_name}/size");
+                    if let Ok(raw) = std::fs::read_to_string(sys_path) {
+                        if let Ok(sectors) = raw.trim().parse::<u64>() {
+                            d.capacity_bytes = Some(sectors.saturating_mul(512));
+                        }
+                    }
+                }
+                if d.rotation_rate.is_none() && d.protocol != "NVMe" {
+                    let rot_path = format!("/sys/block/{dev_name}/queue/rotational");
+                    if let Ok(raw) = std::fs::read_to_string(rot_path) {
+                        match raw.trim() {
+                            "0" => d.is_ssd = true,
+                            "1" => d.is_ssd = false,
+                            _ => {}
+                        }
                     }
                 }
             }
@@ -500,6 +560,36 @@ fn import_hds_history() -> Result<Vec<hds::HdsDaySample>, String> {
 }
 
 #[tauri::command]
+fn restart_as_admin(app: AppHandle) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe().map_err(|e| format!("Failed to locate exe: {e}"))?;
+        let exe_ps = exe.to_string_lossy().replace('\'', "''");
+        let mut cmd = Command::new("powershell");
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let status = cmd
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!("Start-Process -FilePath '{exe_ps}' -Verb RunAs"),
+            ])
+            .status()
+            .map_err(|e| format!("Failed to request admin elevation: {e}"))?;
+        if !status.success() {
+            return Err("Elevation was canceled".into());
+        }
+        app.exit(0);
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err("Elevation restart is only supported on Windows".into())
+    }
+}
+
+#[tauri::command]
 async fn check_for_update() -> Result<updater::UpdateInfo, String> {
     tauri::async_runtime::spawn_blocking(updater::check_update_inner)
         .await
@@ -555,6 +645,7 @@ pub fn run() {
             run_self_test,
             smartctl_version,
             import_hds_history,
+            restart_as_admin,
             check_for_update,
             download_and_install_update
         ])

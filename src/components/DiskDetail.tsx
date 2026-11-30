@@ -532,26 +532,40 @@ export function DiskDetail({
           </div>
         </div>
 
-        <span
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-semibold",
-            status.className,
+        <div className="flex shrink-0 items-center gap-2">
+          {disk.attributes.length === 0 && !disk.nvme && disk.temperature == null && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => invoke("restart_as_admin").catch(() => {})}
+              className="h-7 gap-1.5 border-amber-500/40 bg-amber-500/10 text-xs text-amber-400 hover:bg-amber-500/20 hover:text-amber-300"
+              title="Windows requires Administrator privileges to read SATA SMART attributes and live temperature"
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              Run as Admin
+            </Button>
           )}
-        >
           <span
             className={cn(
-              "h-2 w-2 rounded-full",
-              disk.status === "good"
-                ? "bg-emerald-400"
-                : disk.status === "warning"
-                  ? "bg-amber-400"
-                  : disk.status === "critical"
-                    ? "bg-red-400"
-                    : "bg-zinc-400",
+              "inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-semibold",
+              status.className,
             )}
-          />
-          {status.label}
-        </span>
+          >
+            <span
+              className={cn(
+                "h-2 w-2 rounded-full",
+                disk.status === "good"
+                  ? "bg-emerald-400"
+                  : disk.status === "warning"
+                    ? "bg-amber-400"
+                    : disk.status === "critical"
+                      ? "bg-red-400"
+                      : "bg-zinc-400",
+              )}
+            />
+            {status.label}
+          </span>
+        </div>
       </div>
 
       {/* Tabs + Layout Controls */}
