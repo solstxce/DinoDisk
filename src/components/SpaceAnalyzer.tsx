@@ -193,10 +193,28 @@ export function SpaceAnalyzer() {
   const [vizMode, setVizMode] = useState<"sunburst" | "treemap">("sunburst");
   const [listTab, setListTab] = useState<"folder" | "largest">("folder");
   const [collector, setCollector] = useState<CollectorItem[]>([]);
+  const [collectorExpanded, setCollectorExpanded] = useState(false);
+  const [dragOverCollector, setDragOverCollector] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [confirmPermanent, setConfirmPermanent] = useState(false);
+  const [confirmSingleDelete, setConfirmSingleDelete] = useState<CollectorItem | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; item: CollectorItem } | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCtxMenu(null);
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [ctxMenu]);
 
   const loadVolumes = useCallback(async () => {
     try {
@@ -324,6 +342,35 @@ export function SpaceAnalyzer() {
         loadVolumes();
       } catch (e) {
         setStatusMsg(String(e));
+      }
+    },
+    [loadVolumes, unstagePath],
+  );
+
+  const quickPermanentDelete = useCallback(
+    async (item: CollectorItem) => {
+      if (!item.path) return;
+      setCleaning(true);
+      try {
+        await invoke<number>("delete_paths_permanent", { paths: [item.path] });
+        const deletedSet = new Set([item.path]);
+        setResult((prev) => {
+          if (!prev) return prev;
+          const updatedRoot = prunePathsFromTree(prev.root, deletedSet) ?? prev.root;
+          return {
+            ...prev,
+            root: updatedRoot,
+            largestFiles: prev.largestFiles.filter((f) => !deletedSet.has(f.path)),
+          };
+        });
+        unstagePath(item.path);
+        setConfirmSingleDelete(null);
+        setStatusMsg(`Permanently deleted "${item.name}" (${formatCapacity(item.size)} freed)`);
+        loadVolumes();
+      } catch (e) {
+        setStatusMsg(String(e));
+      } finally {
+        setCleaning(false);
       }
     },
     [loadVolumes, unstagePath],
@@ -654,7 +701,36 @@ export function SpaceAnalyzer() {
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  {activeNode.path && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => copyPath(activeNode.path)}
+                        className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                        title={`Copy path: ${activeNode.path}`}
+                      >
+                        {copiedPath === activeNode.path ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span className="hidden md:inline">Copy Path</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          invoke("reveal_in_explorer", { path: activeNode.path }).catch(() => {})
+                        }
+                        className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+                        title="Open current folder in Explorer"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                      </Button>
+                    </>
+                  )}
                   <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/40 p-0.5">
                     <button
                       type="button"
@@ -776,6 +852,34 @@ export function SpaceAnalyzer() {
                           return (
                             <div
                               key={item.path || `${item.name}-${idx}`}
+                              draggable={Boolean(item.path)}
+                              onDragStart={(e) => {
+                                if (!item.path) return;
+                                e.dataTransfer.setData(
+                                  "application/dinodisk-item",
+                                  JSON.stringify({
+                                    name: item.name,
+                                    path: item.path,
+                                    size: item.size,
+                                    isDir: item.isDir,
+                                  }),
+                                );
+                                e.dataTransfer.effectAllowed = "copy";
+                              }}
+                              onContextMenu={(e) => {
+                                if (!item.path) return;
+                                e.preventDefault();
+                                setCtxMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  item: {
+                                    name: item.name,
+                                    path: item.path,
+                                    size: item.size,
+                                    isDir: item.isDir,
+                                  },
+                                });
+                              }}
                               className="group flex items-center gap-2.5 rounded-lg border border-border/50 bg-background/40 px-2.5 py-2 transition-colors hover:border-border hover:bg-accent/40"
                             >
                               <button
@@ -823,7 +927,20 @@ export function SpaceAnalyzer() {
                               </button>
 
                               {item.path && (
-                                <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100">
+                                <div className="flex shrink-0 items-center gap-0.5 opacity-75 transition-opacity group-hover:opacity-100">
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 w-7 p-0"
+                                    onClick={() => copyPath(item.path)}
+                                    title="Copy path"
+                                  >
+                                    {copiedPath === item.path ? (
+                                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                                    ) : (
+                                      <Copy className="h-3.5 w-3.5" />
+                                    )}
+                                  </Button>
                                   <Button
                                     size="sm"
                                     variant="ghost"
@@ -886,6 +1003,32 @@ export function SpaceAnalyzer() {
                           return (
                             <div
                               key={f.path}
+                              draggable
+                              onDragStart={(e) => {
+                                e.dataTransfer.setData(
+                                  "application/dinodisk-item",
+                                  JSON.stringify({
+                                    name: f.name,
+                                    path: f.path,
+                                    size: f.size,
+                                    isDir: false,
+                                  }),
+                                );
+                                e.dataTransfer.effectAllowed = "copy";
+                              }}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                setCtxMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  item: {
+                                    name: f.name,
+                                    path: f.path,
+                                    size: f.size,
+                                    isDir: false,
+                                  },
+                                });
+                              }}
                               className="group flex items-center justify-between gap-2.5 rounded-lg border border-border/50 bg-background/40 px-2.5 py-2 transition-colors hover:border-border hover:bg-accent/40"
                             >
                               <div className="min-w-0 flex-1">
@@ -960,80 +1103,300 @@ export function SpaceAnalyzer() {
         </div>
       </div>
 
-      {/* SAFE CLEANUP COLLECTOR DOCK (SquirrelDisk / DaisyDisk style) */}
-      {collector.length > 0 && (
-        <div className="shrink-0 border-t border-border bg-card/95 px-5 py-3 shadow-lg backdrop-blur">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-primary/15 px-2.5 py-1 text-xs font-semibold text-primary tabular-nums">
-                <Trash2 className="h-3.5 w-3.5" />
-                {collector.length} staged · {formatCapacity(collectorTotal)}
+      {/* SAFE CLEANUP COLLECTOR DROPZONE DOCK (SquirrelDisk / DaisyDisk style) */}
+      {(result || collector.length > 0) && (
+        <div
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("application/dinodisk-item")) {
+              e.preventDefault();
+              setDragOverCollector(true);
+            }
+          }}
+          onDragLeave={() => setDragOverCollector(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOverCollector(false);
+            const raw = e.dataTransfer.getData("application/dinodisk-item");
+            if (raw) {
+              try {
+                const parsed = JSON.parse(raw) as CollectorItem;
+                stageItem(parsed);
+              } catch {
+                // ignore malformed drag payload
+              }
+            }
+          }}
+          className={cn(
+            "shrink-0 border-t px-5 py-2.5 shadow-lg backdrop-blur transition-colors",
+            dragOverCollector
+              ? "border-primary bg-primary/15"
+              : "border-border bg-card/95",
+          )}
+        >
+          {collector.length === 0 ? (
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-2">
+                <Trash2 className="h-3.5 w-3.5 text-muted-foreground/80" />
+                <span>
+                  <strong className="text-foreground/80">Cleanup Collector:</strong> Drag any folder or file here, right-click for actions, or click <strong className="text-foreground/80">+</strong> to stage for safe removal.
+                </span>
               </span>
-              <div className="flex max-w-xl flex-wrap gap-1">
-                {collector.slice(0, 4).map((c) => (
-                  <span
-                    key={c.path}
-                    className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-background/70 px-2 py-0.5 text-[11px] text-foreground"
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCollectorExpanded((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary/15 px-2.5 py-1 text-xs font-semibold text-primary tabular-nums hover:bg-primary/25"
+                    title="Click to inspect all staged items"
                   >
-                    <span className="max-w-[120px] truncate">{c.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => unstagePath(c.path)}
-                      className="text-muted-foreground hover:text-foreground"
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {collector.length} staged · {formatCapacity(collectorTotal)}
+                  </button>
+                  <div className="flex max-w-xl flex-wrap gap-1">
+                    {collector.slice(0, 4).map((c) => (
+                      <span
+                        key={c.path}
+                        className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-background/70 px-2 py-0.5 text-[11px] text-foreground"
+                        title={c.path}
+                      >
+                        <span className="max-w-[120px] truncate">{c.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => unstagePath(c.path)}
+                          className="text-muted-foreground hover:text-foreground"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                    {collector.length > 4 && (
+                      <button
+                        type="button"
+                        onClick={() => setCollectorExpanded((v) => !v)}
+                        className="px-1.5 py-0.5 text-[11px] text-primary hover:underline"
+                      >
+                        +{collector.length - 4} more
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setCollector([]);
+                      setConfirmPermanent(false);
+                      setCollectorExpanded(false);
+                    }}
+                    disabled={cleaning}
+                  >
+                    Clear
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => executeClean(false)}
+                    disabled={cleaning}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Move to Trash
+                  </Button>
+                  {!confirmPermanent ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setConfirmPermanent(true)}
+                      disabled={cleaning}
+                      className="border-red-500/40 text-red-400 hover:bg-red-500/10"
                     >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
-                {collector.length > 4 && (
-                  <span className="px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                    +{collector.length - 4} more
-                  </span>
-                )}
+                      Permanent Delete
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => executeClean(true)}
+                      disabled={cleaning}
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      Confirm Permanent Delete
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {collectorExpanded && (
+                <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-border/70 bg-background/60 p-2">
+                  {collector.map((c) => (
+                    <div
+                      key={c.path}
+                      className="flex items-center justify-between gap-2 rounded px-2 py-1 text-xs hover:bg-accent/40"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="font-medium text-foreground">{c.name}</span>
+                        <span className="ml-2 truncate font-mono text-[10px] text-muted-foreground">
+                          {c.path}
+                        </span>
+                      </div>
+                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                        {formatCapacity(c.size)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => unstagePath(c.path)}
+                        className="text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Right-click Context Menu for Folder/File Management */}
+      {ctxMenu && (
+        <div
+          style={{
+            left: Math.min(ctxMenu.x, window.innerWidth - 220),
+            top: Math.min(ctxMenu.y, window.innerHeight - 240),
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+          className="fixed z-50 w-52 rounded-xl border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-2xl"
+        >
+          <div className="truncate border-b border-border/60 px-2 py-1.5 font-semibold text-foreground">
+            {ctxMenu.item.name}
+          </div>
+          <div className="mt-1 space-y-0.5">
+            {ctxMenu.item.isDir && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentPath(ctxMenu.item.path);
+                  setCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
+              >
+                <Folder className="h-3.5 w-3.5 text-amber-400" />
+                Open Folder
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                copyPath(ctxMenu.item.path);
+                setCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Copy Full Path
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                invoke("reveal_in_explorer", { path: ctxMenu.item.path }).catch(() => {});
+                setCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              Reveal in Explorer
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stageItem(ctxMenu.item);
+                setCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-accent"
+            >
+              <Plus className="h-3.5 w-3.5 text-primary" />
+              Add to Cleanup Collector
+            </button>
+            <div className="my-1 border-t border-border/60" />
+            <button
+              type="button"
+              onClick={() => {
+                quickTrash(ctxMenu.item);
+                setCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-amber-400 hover:bg-amber-500/10"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Move to Trash
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmSingleDelete(ctxMenu.item);
+                setCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-red-400 hover:bg-red-500/10"
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              Delete Permanently…
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Single-Item Delete Confirmation Modal */}
+      {confirmSingleDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-xl border border-border bg-popover p-5 text-popover-foreground shadow-2xl">
+            <div className="flex items-center gap-2.5 text-red-400">
+              <AlertTriangle className="h-5 w-5 shrink-0" />
+              <h3 className="text-sm font-semibold">Permanently Delete {confirmSingleDelete.isDir ? "Folder" : "File"}?</h3>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              This bypasses the Recycle Bin / Trash and cannot be undone.
+            </p>
+            <div className="mt-3 rounded-lg border border-border/80 bg-background/70 p-2.5">
+              <div className="text-xs font-semibold text-foreground">{confirmSingleDelete.name}</div>
+              <div className="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">
+                {confirmSingleDelete.path}
+              </div>
+              <div className="mt-1 text-xs font-medium text-red-400 tabular-nums">
+                Size: {formatCapacity(confirmSingleDelete.size)}
               </div>
             </div>
-
-            <div className="flex items-center gap-2">
+            <div className="mt-4 flex justify-end gap-2">
               <Button
                 size="sm"
-                variant="ghost"
+                variant="outline"
+                onClick={() => setConfirmSingleDelete(null)}
+                disabled={cleaning}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
                 onClick={() => {
-                  setCollector([]);
-                  setConfirmPermanent(false);
+                  const target = confirmSingleDelete;
+                  setConfirmSingleDelete(null);
+                  quickTrash(target);
                 }}
                 disabled={cleaning}
               >
-                Clear
+                Move to Trash Instead
               </Button>
               <Button
                 size="sm"
-                onClick={() => executeClean(false)}
+                variant="destructive"
+                onClick={() => quickPermanentDelete(confirmSingleDelete)}
                 disabled={cleaning}
               >
-                <Trash2 className="h-3.5 w-3.5" />
-                Move to Trash
+                Delete Permanently
               </Button>
-              {!confirmPermanent ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setConfirmPermanent(true)}
-                  disabled={cleaning}
-                  className="border-red-500/40 text-red-400 hover:bg-red-500/10"
-                >
-                  Permanent Delete
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  onClick={() => executeClean(true)}
-                  disabled={cleaning}
-                >
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  Confirm Permanent Delete
-                </Button>
-              )}
             </div>
           </div>
         </div>
