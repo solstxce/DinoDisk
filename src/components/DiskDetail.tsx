@@ -68,7 +68,7 @@ function SpecRow({
       <span className="shrink-0 text-muted-foreground">{label}</span>
       <span
         className={cn(
-          "truncate text-right font-medium tabular-nums",
+          "min-w-0 truncate text-right font-medium tabular-nums",
           mono && "font-mono text-xs",
           highlight === "warn" && "text-amber-400",
           highlight === "danger" && "text-red-400",
@@ -504,6 +504,31 @@ export function DiskDetail({
     }
   }
 
+  const hasAttributes = disk.attributes.length > 0;
+  const hasNvme = Boolean(disk.nvme);
+  const supportsSelfTests = true;
+
+  useEffect(() => {
+    if (
+      (tab === "nvme" && !hasNvme) ||
+      (tab === "attributes" && !hasAttributes) ||
+      (tab === "tests" && !supportsSelfTests)
+    ) {
+      setTab("overview");
+    }
+  }, [tab, hasNvme, hasAttributes, supportsSelfTests]);
+
+  useEffect(() => {
+    if (tab === "overview") return;
+    const onBack = (e: Event) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      setTab("overview");
+    };
+    window.addEventListener("dinodisk-back", onBack);
+    return () => window.removeEventListener("dinodisk-back", onBack);
+  }, [tab]);
+
   return (
     <div className="w-full space-y-5">
       {/* Header */}
@@ -533,7 +558,11 @@ export function DiskDetail({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {disk.attributes.length === 0 && !disk.nvme && disk.temperature == null && (
+          {typeof navigator !== "undefined" &&
+            /Windows/i.test(navigator.userAgent) &&
+            disk.attributes.length === 0 &&
+            !disk.nvme &&
+            disk.temperature == null && (
             <Button
               size="sm"
               variant="outline"
@@ -571,25 +600,29 @@ export function DiskDetail({
       {/* Tabs + Layout Controls */}
       <Tabs value={tab} onValueChange={setTab}>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList className="bg-muted/50">
-            <TabsTrigger value="overview">Overview</TabsTrigger>
-            <TabsTrigger value="temperature">Temperature</TabsTrigger>
-            <TabsTrigger value="attributes" disabled={disk.attributes.length === 0}>
-              Attributes
-              {disk.attributes.length > 0 && (
-                <span className="ml-1.5 rounded bg-background/70 px-1.5 py-0.2 text-[10px] text-muted-foreground tabular-nums">
-                  {disk.attributes.length}
-                </span>
+          <div className="no-scrollbar w-full overflow-x-auto sm:w-auto">
+            <TabsList className="w-max bg-muted/50">
+              <TabsTrigger value="overview">Overview</TabsTrigger>
+              <TabsTrigger value="temperature">Temperature</TabsTrigger>
+              {hasAttributes && (
+                <TabsTrigger value="attributes">
+                  Attributes
+                  <span className="ml-1.5 rounded bg-background/70 px-1.5 py-0.2 text-[10px] text-muted-foreground tabular-nums">
+                    {disk.attributes.length}
+                  </span>
+                </TabsTrigger>
               )}
-            </TabsTrigger>
-            <TabsTrigger value="nvme" disabled={!disk.nvme}>
-              NVMe Health
-            </TabsTrigger>
-            <TabsTrigger value="tests">Self-tests</TabsTrigger>
-          </TabsList>
+              {hasNvme && (
+                <TabsTrigger value="nvme">NVMe Health</TabsTrigger>
+              )}
+              {supportsSelfTests && (
+                <TabsTrigger value="tests">Self-tests</TabsTrigger>
+              )}
+            </TabsList>
+          </div>
 
           {tab === "overview" && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="hidden flex-wrap items-center gap-2 md:flex">
               <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/30 p-0.5">
                 {LAYOUT_PRESETS.map((p) => (
                   <button
@@ -770,7 +803,7 @@ export function DiskDetail({
                     }
                     title="Drag bottom edge to resize height (double-click to auto)"
                     className={cn(
-                      "absolute inset-x-4 -bottom-1.5 z-20 flex h-3 cursor-ns-resize items-center justify-center",
+                      "absolute inset-x-4 -bottom-1.5 z-20 hidden h-3 cursor-ns-resize items-center justify-center lg:flex",
                       "opacity-0 transition-opacity group-hover/tile:opacity-100",
                       (editMode || isThisResizing) && "opacity-100",
                     )}
@@ -792,7 +825,7 @@ export function DiskDetail({
                     }
                     title="Drag corner to resize width & height (double-click to reset height)"
                     className={cn(
-                      "absolute -bottom-1 -right-1 z-30 flex h-4 w-4 cursor-nwse-resize items-end justify-end p-0.5",
+                      "absolute -bottom-1 -right-1 z-30 hidden h-4 w-4 cursor-nwse-resize items-end justify-end p-0.5 lg:flex",
                       "opacity-0 transition-opacity group-hover/tile:opacity-100",
                       (editMode || isThisResizing) && "opacity-100",
                     )}
@@ -825,8 +858,8 @@ export function DiskDetail({
 
         {/* ATTRIBUTES TAB */}
         <TabsContent value="attributes" className="mt-4">
-          <div className="theme-card overflow-hidden rounded-xl border border-border/80 bg-card">
-            <Table>
+          <div className="theme-card overflow-x-auto rounded-xl border border-border/80 bg-card">
+            <Table className="min-w-[540px]">
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="w-14">ID</TableHead>

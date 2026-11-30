@@ -1,0 +1,178 @@
+package com.admin.dinodisk
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.PowerManager
+import android.os.StatFs
+import android.os.SystemClock
+import android.os.storage.StorageManager
+import android.provider.Settings
+import org.json.JSONArray
+import org.json.JSONObject
+
+object AndroidTelemetry {
+  @JvmStatic
+  fun collectJson(context: Context): String {
+    val root = JSONObject()
+
+    // 1. Device identity (no permissions required)
+    root.put("manufacturer", Build.MANUFACTURER ?: "")
+    root.put("model", Build.MODEL ?: "")
+    root.put("hardware", Build.HARDWARE ?: "")
+    root.put("board", Build.BOARD ?: "")
+    root.put("androidVersion", Build.VERSION.RELEASE ?: "")
+    root.put("displayId", Build.DISPLAY ?: "")
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      root.put("socModel", Build.SOC_MODEL ?: "")
+    } else {
+      root.put("socModel", "")
+    }
+
+    // 2. Power-On Time (uptime since boot including deep sleep) & Boot Count (Power Cycles)
+    val uptimeMs = SystemClock.elapsedRealtime()
+    root.put("uptimeMs", uptimeMs)
+
+    val bootCount = try {
+      Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+    } catch (_: Throwable) {
+      -1
+    }
+    if (bootCount >= 0) {
+      root.put("bootCount", bootCount)
+    }
+
+    // 3. Battery & Thermal via sticky ACTION_BATTERY_CHANGED (no permissions, works on all non-rooted phones)
+    try {
+      val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+      if (batteryIntent != null) {
+        val tempTenths = batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+        if (tempTenths != Int.MIN_VALUE && tempTenths > -500 && tempTenths < 1500) {
+          root.put("batteryTempC", tempTenths / 10.0)
+        }
+        val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        if (level >= 0 && scale > 0) {
+          root.put("batteryPercent", (level * 100) / scale)
+        }
+        val voltageMv = batteryIntent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
+        if (voltageMv > 0) {
+          root.put("batteryVoltageMv", voltageMv)
+        }
+        val healthCode = batteryIntent.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN)
+        root.put("batteryHealth", when (healthCode) {
+          BatteryManager.BATTERY_HEALTH_GOOD -> "Good"
+          BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Overheat"
+          BatteryManager.BATTERY_HEALTH_DEAD -> "Dead"
+          BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Over Voltage"
+          BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> "Failure"
+          BatteryManager.BATTERY_HEALTH_COLD -> "Cold"
+          else -> "Unknown"
+        })
+        val statusCode = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+        root.put("batteryStatus", when (statusCode) {
+          BatteryManager.BATTERY_STATUS_CHARGING -> "Charging"
+          BatteryManager.BATTERY_STATUS_DISCHARGING -> "Discharging"
+          BatteryManager.BATTERY_STATUS_FULL -> "Full"
+          BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Not Charging"
+          else -> "Unknown"
+        })
+        // Android 14+ (API 34): official battery cycle count without root
+        if (Build.VERSION.SDK_INT >= 34) {
+          val cycles = batteryIntent.getIntExtra("android.os.extra.CYCLE_COUNT", -1)
+          if (cycles >= 0) {
+            root.put("batteryCycleCount", cycles)
+          }
+        }
+      }
+    } catch (_: Throwable) {
+    }
+
+    // 4. Thermal status & headroom via PowerManager (API 29+/30+, no root)
+    try {
+      val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      if (pm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val tStatus = pm.currentThermalStatus
+        root.put("thermalStatus", when (tStatus) {
+          PowerManager.THERMAL_STATUS_NONE -> "Normal"
+          PowerManager.THERMAL_STATUS_LIGHT -> "Light Throttling"
+          PowerManager.THERMAL_STATUS_MODERATE -> "Moderate Throttling"
+          PowerManager.THERMAL_STATUS_SEVERE -> "Severe Throttling"
+          PowerManager.THERMAL_STATUS_CRITICAL -> "Critical"
+          PowerManager.THERMAL_STATUS_EMERGENCY -> "Emergency"
+          PowerManager.THERMAL_STATUS_SHUTDOWN -> "Shutdown"
+          else -> "Unknown"
+        })
+        root.put("thermalStatusCode", tStatus)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          val headroom = pm.getThermalHeadroom(0)
+          if (!headroom.isNaN() && headroom >= 0f) {
+            root.put("thermalHeadroom", headroom.toDouble())
+          }
+        }
+      }
+    } catch (_: Throwable) {
+    }
+
+    // 5. Internal & External Storage Volumes via StatFs + StorageManager (no root)
+    val volumes = JSONArray()
+    val seenPaths = HashSet<String>()
+
+    try {
+      val dataDir = Environment.getDataDirectory()
+      val stat = StatFs(dataDir.path)
+      val total = stat.totalBytes
+      val avail = stat.availableBytes
+      val free = stat.freeBytes
+      val used = (total - free).coerceAtLeast(0L)
+      seenPaths.add(dataDir.path)
+      volumes.put(JSONObject().apply {
+        put("id", "internal")
+        put("name", "Internal Storage")
+        put("path", dataDir.path)
+        put("removable", false)
+        put("totalBytes", total)
+        put("usedBytes", used)
+        put("availBytes", avail)
+      })
+    } catch (_: Throwable) {
+    }
+
+    try {
+      val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+      if (sm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        for (vol in sm.storageVolumes) {
+          if (vol.isPrimary) continue
+          val dir = vol.directory ?: continue
+          if (!dir.exists() || !seenPaths.add(dir.path)) continue
+          try {
+            val stat = StatFs(dir.path)
+            val total = stat.totalBytes
+            if (total <= 0L) continue
+            val avail = stat.availableBytes
+            val free = stat.freeBytes
+            val used = (total - free).coerceAtLeast(0L)
+            volumes.put(JSONObject().apply {
+              put("id", vol.uuid ?: dir.name)
+              put("name", vol.getDescription(context) ?: "External Storage")
+              put("path", dir.path)
+              put("removable", vol.isRemovable)
+              put("totalBytes", total)
+              put("usedBytes", used)
+              put("availBytes", avail)
+            })
+          } catch (_: Throwable) {
+          }
+        }
+      }
+    } catch (_: Throwable) {
+    }
+
+    root.put("volumes", volumes)
+    root.put("usbDevices", UsbSmartReader.scanUsbDevices(context))
+    return root.toString()
+  }
+}

@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "android")]
+mod android_storage;
 mod hds;
 mod scanner;
+#[cfg(desktop)]
 mod tray;
 mod updater;
 use serde_json::Value;
@@ -9,7 +12,9 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::AppHandle;
+#[cfg(desktop)]
+use tauri::{Manager, WindowEvent};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -23,52 +28,52 @@ fn smartctl_cmd(program: &PathBuf) -> Command {
 
 #[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
-struct SmartAttribute {
-    id: u32,
-    name: String,
-    value: Option<u64>,
-    worst: Option<u64>,
-    thresh: Option<u64>,
-    raw_value: Option<u64>,
-    raw_string: String,
-    when_failed: String,
+pub(crate) struct SmartAttribute {
+    pub(crate) id: u32,
+    pub(crate) name: String,
+    pub(crate) value: Option<u64>,
+    pub(crate) worst: Option<u64>,
+    pub(crate) thresh: Option<u64>,
+    pub(crate) raw_value: Option<u64>,
+    pub(crate) raw_string: String,
+    pub(crate) when_failed: String,
 }
 
 #[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
-struct NvmeHealth {
-    critical_warning: u64,
-    temperature: Option<f64>,
-    percentage_used: Option<f64>,
-    media_errors: Option<u64>,
-    available_spare: Option<f64>,
-    data_units_written: Option<u64>,
-    data_units_read: Option<u64>,
-    power_cycles: Option<u64>,
+pub(crate) struct NvmeHealth {
+    pub(crate) critical_warning: u64,
+    pub(crate) temperature: Option<f64>,
+    pub(crate) percentage_used: Option<f64>,
+    pub(crate) media_errors: Option<u64>,
+    pub(crate) available_spare: Option<f64>,
+    pub(crate) data_units_written: Option<u64>,
+    pub(crate) data_units_read: Option<u64>,
+    pub(crate) power_cycles: Option<u64>,
 }
 
 #[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DiskInfo {
-    device: String,
-    info_name: String,
-    dev_type: String,
-    protocol: String,
-    model: String,
-    family: String,
-    serial: String,
-    firmware: String,
-    capacity_bytes: Option<u64>,
-    rotation_rate: Option<i64>,
-    is_ssd: bool,
-    temperature: Option<f64>,
-    smart_passed: Option<bool>,
-    power_on_hours: Option<u64>,
-    power_cycles: Option<u64>,
-    attributes: Vec<SmartAttribute>,
-    nvme: Option<NvmeHealth>,
-    status: String,
-    error: Option<String>,
+    pub(crate) device: String,
+    pub(crate) info_name: String,
+    pub(crate) dev_type: String,
+    pub(crate) protocol: String,
+    pub(crate) model: String,
+    pub(crate) family: String,
+    pub(crate) serial: String,
+    pub(crate) firmware: String,
+    pub(crate) capacity_bytes: Option<u64>,
+    pub(crate) rotation_rate: Option<i64>,
+    pub(crate) is_ssd: bool,
+    pub(crate) temperature: Option<f64>,
+    pub(crate) smart_passed: Option<bool>,
+    pub(crate) power_on_hours: Option<u64>,
+    pub(crate) power_cycles: Option<u64>,
+    pub(crate) attributes: Vec<SmartAttribute>,
+    pub(crate) nvme: Option<NvmeHealth>,
+    pub(crate) status: String,
+    pub(crate) error: Option<String>,
 }
 
 fn smartctl_path() -> &'static PathBuf {
@@ -130,6 +135,12 @@ fn smartctl_path() -> &'static PathBuf {
             candidates.push(PathBuf::from("/sbin/smartctl"));
             candidates.push(PathBuf::from("/usr/bin/smartctl"));
         }
+        #[cfg(target_os = "android")]
+        {
+            candidates.push(PathBuf::from("/data/data/com.termux/files/usr/bin/smartctl"));
+            candidates.push(PathBuf::from("/system/xbin/smartctl"));
+            candidates.push(PathBuf::from("/system/bin/smartctl"));
+        }
         candidates
             .into_iter()
             .find(|c| {
@@ -147,18 +158,29 @@ fn smartctl_path() -> &'static PathBuf {
 }
 
 fn run_smartctl(args: &[&str]) -> Result<String, String> {
-    let out = smartctl_cmd(smartctl_path())
-        .args(args)
-        .output()
-        .map_err(|e| format!("failed to launch smartctl: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    // smartctl uses exit codes 0-7 as bitmask for detected conditions, so
-    // any non-empty stdout is a success; absence of it is an error.
-    if stdout.trim().is_empty() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("smartctl error: {}", stderr.trim()));
+    #[cfg(target_os = "android")]
+    {
+        if android_storage::has_root_access() {
+            return android_storage::run_smartctl_as_root(smartctl_path(), args);
+        }
+        return Err("root access not available on Android".into());
     }
-    Ok(stdout)
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let out = smartctl_cmd(smartctl_path())
+            .args(args)
+            .output()
+            .map_err(|e| format!("failed to launch smartctl: {e}"))?;
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        // smartctl uses exit codes 0-7 as bitmask for detected conditions, so
+        // any non-empty stdout is a success; absence of it is an error.
+        if stdout.trim().is_empty() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("smartctl error: {}", stderr.trim()));
+        }
+        Ok(stdout)
+    }
 }
 
 fn as_f64(v: &Value) -> Option<f64> {
@@ -496,7 +518,20 @@ fn fill_missing_capacities(disks: &mut [DiskInfo]) {
 }
 
 pub(crate) fn scan_disks_inner() -> Result<Vec<DiskInfo>, String> {
-    let scan = run_smartctl(&["--scan", "--json"])?;
+    let scan = match run_smartctl(&["--scan", "--json"]) {
+        Ok(s) => s,
+        Err(e) => {
+            #[cfg(target_os = "android")]
+            {
+                let _ = e;
+                return Ok(android_storage::scan_android_storage());
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                return Err(e);
+            }
+        }
+    };
     let json: Value =
         serde_json::from_str(&scan).map_err(|e| format!("bad scan json: {e}"))?;
 
@@ -505,6 +540,11 @@ pub(crate) fn scan_disks_inner() -> Result<Vec<DiskInfo>, String> {
         .and_then(|d| d.as_array())
         .cloned()
         .unwrap_or_default();
+
+    #[cfg(target_os = "android")]
+    if devices.is_empty() {
+        return Ok(android_storage::scan_android_storage());
+    }
 
     let mut disks = Vec::new();
     std::thread::scope(|s| {
@@ -538,27 +578,43 @@ pub(crate) fn scan_disks_inner() -> Result<Vec<DiskInfo>, String> {
 #[tauri::command]
 fn scan_disks(app: AppHandle) -> Result<Vec<DiskInfo>, String> {
     let disks = scan_disks_inner()?;
+    #[cfg(desktop)]
     tray::sync_tray(&app, &disks);
+    #[cfg(not(desktop))]
+    let _ = app;
     Ok(disks)
 }
 
 #[derive(Deserialize)]
 struct TestArgs {
     device: String,
+    #[serde(default, alias = "devType")]
     dev_type: String,
     kind: String,
 }
 
 #[tauri::command]
-fn run_self_test(args: TestArgs) -> Result<String, String> {
+async fn run_self_test(args: TestArgs) -> Result<String, String> {
     if !matches!(
         args.kind.as_str(),
         "short" | "long" | "conveyance" | "offline" | "abort"
     ) {
         return Err(format!("unknown test kind: {}", args.kind));
     }
-    let out = run_smartctl(&["-t", &args.kind, "-d", &args.dev_type, &args.device])?;
-    Ok(out)
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "android")]
+        {
+            if args.device.starts_with("/dev/bus/usb") && !android_storage::has_root_access() {
+                return android_storage::run_usb_self_test(&args.device, &args.kind);
+            }
+            if !android_storage::has_root_access() {
+                return android_storage::run_internal_storage_self_test(&args.kind);
+            }
+        }
+        run_smartctl(&["-t", &args.kind, "-d", &args.dev_type, &args.device])
+    })
+    .await
+    .map_err(|e| format!("self-test task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -567,13 +623,39 @@ fn smartctl_version() -> Result<String, String> {
     if let Some(cached) = VERSION.get() {
         return Ok(cached.clone());
     }
-    let out = run_smartctl(&["--version"])?;
-    let ver = out
-        .lines()
-        .next()
-        .unwrap_or("smartctl")
-        .trim()
-        .to_string();
+    let ver = match run_smartctl(&["--version"]) {
+        Ok(out) => {
+            let line = out
+                .lines()
+                .next()
+                .unwrap_or("smartctl")
+                .trim()
+                .to_string();
+            #[cfg(target_os = "android")]
+            {
+                format!("{line} (Root)")
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                line
+            }
+        }
+        Err(e) => {
+            #[cfg(target_os = "android")]
+            {
+                let _ = e;
+                if android_storage::has_root_access() {
+                    "Android Fallback (Root, no smartctl)".to_string()
+                } else {
+                    "Android Native Storage & Thermal (No Root)".to_string()
+                }
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                return Err(e);
+            }
+        }
+    };
     let _ = VERSION.set(ver.clone());
     Ok(ver)
 }
@@ -677,8 +759,10 @@ async fn download_and_install_update(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+
+    #[cfg(desktop)]
+    let builder = builder
         .setup(|app| {
             tray::init_tray(app.handle())?;
 
@@ -702,7 +786,9 @@ pub fn run() {
                 let _ = window.hide();
                 api.prevent_close();
             }
-        })
+        });
+
+    builder
         .invoke_handler(tauri::generate_handler![
             scan_disks,
             run_self_test,
