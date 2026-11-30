@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0b0f14"/>
+      <stop offset="55%" stop-color="#0f1720"/>
+      <stop offset="100%" stop-color="#0d1b1e"/>
+    </linearGradient>
+
+    <radialGradient id="glowLeft" cx="0.22" cy="0.5" r="0.38">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="glowRight" cx="0.78" cy="0.5" r="0.42">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="50%" stop-color="#2dd4bf"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+
+    <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#34d399" stop-opacity="0.45"/>
+      <stop offset="65%" stop-color="#10b981" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="70%" stop-color="#e2e8f0"/>
+      <stop offset="100%" stop-color="#6ee7b7"/>
+    </linearGradient>
+
+    <clipPath id="cardClip">
+      <rect x="0" y="0" width="1200" height="320" rx="20"/>
+    </clipPath>
+
+    <style>
+      .spin-slow {
+        transform-origin: 148px 160px;
+        animation: spin 18s linear infinite;
+      }
+      .spin-rev {
+        transform-origin: 148px 160px;
+        animation: spinRev 28s linear infinite;
+      }
+      .pulse-dot {
+        animation: pulse 2.4s ease-in-out infinite;
+      }
+      .wave-line {
+        stroke-dasharray: 520;
+        stroke-dashoffset: 520;
+        animation: drawWave 3.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      .wave-area {
+        opacity: 0;
+        animation: fadeIn 1.4s ease-out 0.6s forwards;
+      }
+      .bar-1 { animation: barGrow 2.6s ease-in-out infinite alternate; }
+      .bar-2 { animation: barGrow 2.6s ease-in-out 0.4s infinite alternate; }
+      .bar-3 { animation: barGrow 2.6s ease-in-out 0.8s infinite alternate; }
+      @keyframes spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      @keyframes spinRev {
+        from { transform: rotate(360deg); }
+        to { transform: rotate(0deg); }
+      }
+      @keyframes pulse {
+        0%, 100% { opacity: 1; transform: scale(1); }
+        50% { opacity: 0.45; transform: scale(0.85); }
+      }
+      @keyframes drawWave {
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes fadeIn {
+        to { opacity: 1; }
+      }
+      @keyframes barGrow {
+        from { opacity: 0.72; }
+        to { opacity: 1; }
+      }
+    </style>
+  </defs>
+
+  <g clip-path="url(#cardClip)">
+    <!-- Background -->
+    <rect width="1200" height="320" fill="url(#bg)"/>
+    <rect width="1200" height="320" fill="url(#glowLeft)"/>
+    <rect width="1200" height="320" fill="url(#glowRight)"/>
+
+    <!-- Subtle grid pattern -->
+    <g stroke="#ffffff" stroke-opacity="0.035" stroke-width="1">
+      <line x1="0" y1="80" x2="1200" y2="80"/>
+      <line x1="0" y1="160" x2="1200" y2="160"/>
+      <line x1="0" y1="240" x2="1200" y2="240"/>
+      <line x1="300" y1="0" x2="300" y2="320"/>
+      <line x1="600" y1="0" x2="600" y2="320"/>
+      <line x1="900" y1="0" x2="900" y2="320"/>
+    </g>
+
+    <!-- Left Animated Platter Emblem -->
+    <g>
+      <rect x="68" y="80" width="160" height="160" rx="36" fill="#131922" stroke="#ffffff" stroke-opacity="0.1" stroke-width="1.5"/>
+      <!-- Outer spinning thermal ring -->
+      <circle cx="148" cy="160" r="56" stroke="#ffffff" stroke-opacity="0.08" stroke-width="7"/>
+      <circle cx="148" cy="160" r="56" stroke="url(#ringGrad)" stroke-width="7" stroke-linecap="round" stroke-dasharray="255 110" class="spin-slow"/>
+      <!-- Inner sunburst arcs -->
+      <circle cx="148" cy="160" r="39" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="3" stroke-dasharray="60 25 40 30 55 35" class="spin-rev"/>
+      <!-- Center hub -->
+      <circle cx="148" cy="160" r="24" fill="#0d131a" stroke="#34d399" stroke-opacity="0.5" stroke-width="1.5"/>
+      <!-- Stylized geometric dino head mark -->
+      <path d="M140 169 L140 154 L147 148 L158 148 L161 153 L152 155 L152 158 L159 158 L156 164 L147 164 L145 169 Z" fill="url(#ringGrad)"/>
+      <circle cx="148" cy="152" r="1.7" fill="#0d131a"/>
+    </g>
+
+    <!-- Center Typography -->
+    <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+      <text x="260" y="138" font-size="54" font-weight="800" letter-spacing="-1.5" fill="url(#titleGrad)">DinoDisk</text>
+      <text x="262" y="174" font-size="18" font-weight="400" fill="#94a3b8">Drive Health, Thermal Monitoring &amp; Interactive Space Analysis</text>
+
+      <!-- Feature pills -->
+      <g transform="translate(262, 198)">
+        <rect x="0" y="0" width="128" height="30" rx="8" fill="#10b981" fill-opacity="0.12" stroke="#10b981" stroke-opacity="0.35"/>
+        <circle cx="16" cy="15" r="4" fill="#34d399" class="pulse-dot"/>
+        <text x="28" y="19.5" font-size="12" font-weight="600" fill="#6ee7b7">SMART + NVMe</text>
+
+        <rect x="140" y="0" width="144" height="30" rx="8" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.35"/>
+        <text x="155" y="19.5" font-size="12" font-weight="600" fill="#7dd3fc">Sunburst &amp; Treemap</text>
+
+        <rect x="296" y="0" width="126" height="30" rx="8" fill="#a78bfa" fill-opacity="0.12" stroke="#a78bfa" stroke-opacity="0.35"/>
+        <text x="311" y="19.5" font-size="12" font-weight="600" fill="#c4b5fd">42 TweakCN Themes</text>
+      </g>
+    </g>
+
+    <!-- Right Animated Mini-Dashboard Preview -->
+    <g transform="translate(808, 48)">
+      <rect x="0" y="0" width="344" height="224" rx="16" fill="#11161f" fill-opacity="0.88" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.2"/>
+
+      <!-- Mini header -->
+      <circle cx="20" cy="20" r="4" fill="#34d399" class="pulse-dot"/>
+      <text x="32" y="24" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="600" fill="#e2e8f0">NVMe Thermal Trend</text>
+      <rect x="278" y="10" width="50" height="20" rx="6" fill="#10b981" fill-opacity="0.16" stroke="#10b981" stroke-opacity="0.4"/>
+      <text x="290" y="24" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#34d399">38°C</text>
+
+      <!-- Animated Area-Under-Curve Wave -->
+      <g transform="translate(16, 44)">
+        <line x1="0" y1="24" x2="312" y2="24" stroke="#ffffff" stroke-opacity="0.05" stroke-dasharray="4 4"/>
+        <line x1="0" y1="56" x2="312" y2="56" stroke="#ffffff" stroke-opacity="0.05" stroke-dasharray="4 4"/>
+        <line x1="0" y1="88" x2="312" y2="88" stroke="#ffffff" stroke-opacity="0.05" stroke-dasharray="4 4"/>
+
+        <path class="wave-area" d="M 0 78 C 36 74, 52 52, 84 58 C 116 64, 134 38, 168 42 C 202 46, 224 22, 256 30 C 282 36, 296 28, 312 24 L 312 104 L 0 104 Z" fill="url(#areaGrad)"/>
+        <path class="wave-line" d="M 0 78 C 36 74, 52 52, 84 58 C 116 64, 134 38, 168 42 C 202 46, 224 22, 256 30 C 282 36, 296 28, 312 24" stroke="url(#ringGrad)" stroke-width="2.6" stroke-linecap="round"/>
+        <circle cx="312" cy="24" r="4.5" fill="#34d399" stroke="#0b0f14" stroke-width="2"/>
+      </g>
+
+      <!-- Mini Space Usage Bars -->
+      <g transform="translate(16, 168)" font-family="Inter, Segoe UI, sans-serif">
+        <text x="0" y="10" font-size="10" font-weight="600" fill="#94a3b8">SPACE BREAKDOWN</text>
+        <text x="266" y="10" font-size="10" font-weight="600" fill="#e2e8f0">742 GB</text>
+        <rect x="0" y="18" width="312" height="10" rx="5" fill="#1e293b"/>
+        <rect x="0" y="18" width="136" height="10" rx="5" fill="#10b981" class="bar-1"/>
+        <rect x="140" y="18" width="84" height="10" rx="5" fill="#38bdf8" class="bar-2"/>
+        <rect x="228" y="18" width="46" height="10" rx="5" fill="#a78bfa" class="bar-3"/>
+      </g>
+    </g>
+
+    <!-- Outer border -->
+    <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="19.5" stroke="#ffffff" stroke-opacity="0.1" stroke-width="1.5"/>
+  </g>
+</svg>
