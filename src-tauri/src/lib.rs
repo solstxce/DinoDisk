@@ -292,7 +292,19 @@ fn parse_detail(device: &Value, json: &Value, error: Option<String>) -> DiskInfo
             .and_then(|x| x.as_str())
             .unwrap_or("")
             .to_string(),
-        capacity_bytes: json.pointer("/user_capacity/bytes").and_then(|x| x.as_u64()),
+        capacity_bytes: json
+            .pointer("/user_capacity/bytes")
+            .and_then(|x| x.as_u64())
+            .or_else(|| json.pointer("/nvme_total_capacity").and_then(|x| x.as_u64()))
+            .or_else(|| json.pointer("/scsi_capacity/bytes").and_then(|x| x.as_u64()))
+            .or_else(|| {
+                let blocks = json.pointer("/user_capacity/blocks").and_then(|x| x.as_u64())?;
+                let blk_size = json
+                    .get("logical_block_size")
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(512);
+                Some(blocks.saturating_mul(blk_size))
+            }),
         rotation_rate: rotation,
         is_ssd,
         temperature: json
@@ -312,6 +324,91 @@ fn parse_detail(device: &Value, json: &Value, error: Option<String>) -> DiskInfo
     };
     compute_status(&mut disk);
     disk
+}
+
+#[cfg(windows)]
+fn windows_disk_sizes() -> &'static std::collections::HashMap<String, u64> {
+    static SIZES: OnceLock<std::collections::HashMap<String, u64>> = OnceLock::new();
+    SIZES.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        let mut cmd = Command::new("powershell");
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-CimInstance Win32_DiskDrive | Select-Object SerialNumber,Model,Size | ConvertTo-Json -Compress",
+            ])
+            .output();
+        let Ok(out) = out else {
+            return map;
+        };
+        let Ok(val) = serde_json::from_slice::<Value>(&out.stdout) else {
+            return map;
+        };
+        let items: Vec<&Value> = match &val {
+            Value::Array(arr) => arr.iter().collect(),
+            Value::Object(_) => vec![&val],
+            _ => Vec::new(),
+        };
+        for item in items {
+            let Some(size) = item.get("Size").and_then(|v| v.as_u64()) else {
+                continue;
+            };
+            if let Some(serial) = item.get("SerialNumber").and_then(|v| v.as_str()) {
+                let key = serial.trim().to_ascii_uppercase();
+                if !key.is_empty() {
+                    map.insert(format!("S:{key}"), size);
+                }
+            }
+            if let Some(model) = item.get("Model").and_then(|v| v.as_str()) {
+                let key = model.trim().to_ascii_uppercase();
+                if !key.is_empty() {
+                    map.insert(format!("M:{key}"), size);
+                }
+            }
+        }
+        map
+    })
+}
+
+fn fill_missing_capacities(disks: &mut [DiskInfo]) {
+    if !disks.iter().any(|d| d.capacity_bytes.is_none()) {
+        return;
+    }
+
+    #[cfg(windows)]
+    {
+        let sizes = windows_disk_sizes();
+        for d in disks.iter_mut() {
+            if d.capacity_bytes.is_some() {
+                continue;
+            }
+            let serial_key = format!("S:{}", d.serial.trim().to_ascii_uppercase());
+            let model_key = format!("M:{}", d.model.trim().to_ascii_uppercase());
+            if let Some(&sz) = sizes.get(&serial_key).or_else(|| sizes.get(&model_key)) {
+                d.capacity_bytes = Some(sz);
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        for d in disks.iter_mut() {
+            if d.capacity_bytes.is_some() {
+                continue;
+            }
+            if let Some(dev_name) = d.device.rsplit('/').next() {
+                let sys_path = format!("/sys/block/{dev_name}/size");
+                if let Ok(raw) = std::fs::read_to_string(sys_path) {
+                    if let Ok(sectors) = raw.trim().parse::<u64>() {
+                        d.capacity_bytes = Some(sectors.saturating_mul(512));
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub(crate) fn scan_disks_inner() -> Result<Vec<DiskInfo>, String> {
@@ -350,6 +447,7 @@ pub(crate) fn scan_disks_inner() -> Result<Vec<DiskInfo>, String> {
             }
         }
     });
+    fill_missing_capacities(&mut disks);
     Ok(disks)
 }
 
