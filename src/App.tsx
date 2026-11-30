@@ -14,8 +14,11 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ArrowUpCircle,
+  Activity,
+  PieChart,
 } from "lucide-react";
 import { DiskCard } from "@/components/DiskCard";
+import { SpaceAnalyzer } from "@/components/SpaceAnalyzer";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import {
   SettingsDrawer,
@@ -48,6 +51,7 @@ export default function App() {
   const [importNote, setImportNote] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [appMode, setAppMode] = useState<"health" | "space">("health");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [layout, setLayout] = useState<LayoutState>(loadLayoutState);
   const [resizingSidebar, setResizingSidebar] = useState(false);
@@ -317,8 +321,37 @@ export default function App() {
           <div>
             <h1 className="text-sm font-semibold leading-tight tracking-tight">DinoDisk</h1>
             <p className="text-[11px] leading-tight text-muted-foreground">
-              Drive health &amp; thermal monitor
+              Drive health &amp; space analyzer
             </p>
+          </div>
+
+          <div className="ml-2 inline-flex items-center rounded-lg border border-border/70 bg-muted/40 p-0.5">
+            <button
+              type="button"
+              onClick={() => setAppMode("health")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                appMode === "health"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              Health
+            </button>
+            <button
+              type="button"
+              onClick={() => setAppMode("space")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                appMode === "space"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <PieChart className="h-3.5 w-3.5" />
+              Space
+            </button>
           </div>
         </div>
 
@@ -368,7 +401,12 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Split View */}
+      {/* Main Workspace */}
+      {appMode === "space" ? (
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <SpaceAnalyzer />
+        </div>
+      ) : (
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Resizable Sidebar */}
         {!layout.sidebarCollapsed && (
@@ -497,6 +535,7 @@ export default function App() {
           )}
         </main>
       </div>
+      )}
 
       {/* Footer */}
       <footer className="flex h-8 shrink-0 items-center justify-between border-t border-border/80 bg-card/20 px-5 text-[11px] text-muted-foreground">

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import * as echarts from "echarts/core";
-import { LineChart, GaugeChart } from "echarts/charts";
+import { LineChart, GaugeChart, SunburstChart, TreemapChart } from "echarts/charts";
 import {
   GridComponent,
   TooltipComponent,
@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils";
 echarts.use([
   LineChart,
   GaugeChart,
+  SunburstChart,
+  TreemapChart,
   GridComponent,
   TooltipComponent,
   LegendComponent,
@@ -30,11 +32,14 @@ export type EChartsOption = EChartsCoreOption;
 interface EChartProps {
   option: EChartsOption;
   className?: string;
+  onClick?: (params: unknown) => void;
 }
 
-export function EChart({ option, className }: EChartProps) {
+export function EChart({ option, className, onClick }: EChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
+  const onClickRef = useRef(onClick);
+  onClickRef.current = onClick;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -45,6 +50,10 @@ export function EChart({ option, className }: EChartProps) {
       devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
     });
     chartRef.current = chart;
+
+    chart.on("click", (params) => {
+      onClickRef.current?.(params);
+    });
 
     let rafId = 0;
     const ro = new ResizeObserver(() => {

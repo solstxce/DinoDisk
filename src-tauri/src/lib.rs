@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 mod hds;
+mod scanner;
 mod tray;
 mod updater;
 use serde_json::Value;
@@ -590,6 +591,42 @@ fn restart_as_admin(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn list_volumes() -> Vec<scanner::VolumeInfo> {
+    scanner::list_volumes_inner()
+}
+
+#[tauri::command]
+async fn scan_disk_space(app: AppHandle, path: String) -> Result<scanner::ScanResult, String> {
+    tauri::async_runtime::spawn_blocking(move || scanner::scan_path_inner(app, path))
+        .await
+        .map_err(|e| format!("Scan task failed: {e}"))?
+}
+
+#[tauri::command]
+fn cancel_space_scan() {
+    scanner::cancel_space_scan_inner();
+}
+
+#[tauri::command]
+async fn trash_paths(paths: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || scanner::trash_paths_inner(paths))
+        .await
+        .map_err(|e| format!("Trash task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn delete_paths_permanent(paths: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || scanner::delete_paths_permanent_inner(paths))
+        .await
+        .map_err(|e| format!("Delete task failed: {e}"))?
+}
+
+#[tauri::command]
+fn reveal_in_explorer(path: String) -> Result<(), String> {
+    scanner::reveal_in_explorer_inner(path)
+}
+
+#[tauri::command]
 async fn check_for_update() -> Result<updater::UpdateInfo, String> {
     tauri::async_runtime::spawn_blocking(updater::check_update_inner)
         .await
@@ -646,6 +683,12 @@ pub fn run() {
             smartctl_version,
             import_hds_history,
             restart_as_admin,
+            list_volumes,
+            scan_disk_space,
+            cancel_space_scan,
+            trash_paths,
+            delete_paths_permanent,
+            reveal_in_explorer,
             check_for_update,
             download_and_install_update
         ])
