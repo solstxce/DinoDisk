@@ -13,6 +13,9 @@ dist-ssr
 *.local
 src-tauri/target
 src-tauri/gen/schemas
+keystore/
+src-tauri/gen/android/keystore.properties
+src-tauri/gen/android/app/src/main/assets/
 
 # Editor directories and files
 .vscode/*

@@ -145,6 +145,16 @@ fn pick_platform_asset(assets: &[GhAsset]) -> Option<&GhAsset> {
                     && (n.contains("amd64") || n.contains("x86_64") || !n.contains("arm"))
             })
             .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with(".appimage"))),
+        ("android", "aarch64") => assets
+            .iter()
+            .find(|a| {
+                let n = a.name.to_lowercase();
+                n.ends_with(".apk") && (n.contains("arm64") || n.contains("aarch64") || n.contains("universal"))
+            })
+            .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with(".apk"))),
+        ("android", _) => assets
+            .iter()
+            .find(|a| a.name.to_lowercase().ends_with(".apk")),
         _ => None,
     }
 }
@@ -692,6 +702,12 @@ Start-Process -FilePath '{exe_ps}'
             let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
         }
         return Ok(());
+    }
+
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        let _ = dest;
+        Ok(())
     }
 }
 

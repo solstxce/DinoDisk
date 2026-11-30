@@ -142,6 +142,13 @@
     @apply bg-background text-foreground antialiased selection:bg-primary/20;
     font-family: var(--font-sans);
     letter-spacing: var(--letter-spacing);
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button,
+  [role="tab"] {
+    user-select: none;
+    -webkit-user-select: none;
   }
   code,
   pre,
@@ -168,4 +175,12 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: oklch(1 0 0 / 22%);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

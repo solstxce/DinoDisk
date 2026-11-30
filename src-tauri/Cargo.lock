@@ -740,6 +740,9 @@ dependencies = [
 name = "dinodisk"
 version = "0.0.9"
 dependencies = [
+ "jni",
+ "libc",
+ "ndk-context",
  "rayon",
  "reqwest 0.12.28",
  "serde",

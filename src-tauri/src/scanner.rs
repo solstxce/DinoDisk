@@ -347,8 +347,16 @@ pub fn trash_paths_inner(paths: Vec<String>) -> Result<usize, String> {
     if count == 0 {
         return Ok(0);
     }
-    trash::delete_all(&valid).map_err(|e| format!("Failed to move items to Trash: {e}"))?;
-    Ok(count)
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        trash::delete_all(&valid).map_err(|e| format!("Failed to move items to Trash: {e}"))?;
+        Ok(count)
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = valid;
+        Err("System Trash is not available on mobile; use Permanent Delete instead".into())
+    }
 }
 
 pub fn delete_paths_permanent_inner(paths: Vec<String>) -> Result<usize, String> {
@@ -412,5 +420,11 @@ pub fn reveal_in_explorer_inner(path: String) -> Result<(), String> {
             .spawn()
             .map_err(|e| format!("Failed to open file manager: {e}"))?;
         return Ok(());
+    }
+
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        let _ = p;
+        Err("Reveal in file manager is only supported on desktop".into())
     }
 }

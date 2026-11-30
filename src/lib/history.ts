@@ -50,13 +50,16 @@ export function recordTemps(disks: DiskInfo[]): History {
   const history = load();
   let dirty = false;
   const next: History = { ...history };
+  const now = Date.now();
   for (const disk of disks) {
     if (disk.temperature == null) continue;
     const key = disk.serial || disk.device;
     const samples = next[key] ?? [];
     const last = samples[samples.length - 1];
-    if (!last || Math.abs(last.temp - disk.temperature) > 0.4) {
-      next[key] = prune([...samples, { t: Date.now(), temp: disk.temperature }]);
+    const tempChanged = !last || Math.abs(last.temp - disk.temperature) >= 0.3;
+    const elapsedEnough = !last || now - last.t >= 5_000;
+    if (tempChanged || elapsedEnough) {
+      next[key] = prune([...samples, { t: now, temp: disk.temperature }]);
       dirty = true;
     }
   }

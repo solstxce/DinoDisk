@@ -55,7 +55,7 @@ export function statusMeta(disk: DiskInfo): {
 }
 
 export function driveTypeLabel(disk: DiskInfo): string {
-  if (disk.protocol === "NVMe") return "NVMe SSD";
+  if (disk.protocol === "NVMe" || disk.protocol === "USB-NVMe" || disk.nvme) return "NVMe SSD";
   if (disk.isSsd) return "SSD";
   return "HDD";
 }
