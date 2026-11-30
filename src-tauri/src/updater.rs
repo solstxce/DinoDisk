@@ -93,15 +93,26 @@ fn pick_platform_asset(assets: &[GhAsset]) -> Option<&GhAsset> {
             .iter()
             .find(|a| {
                 let n = a.name.to_lowercase();
-                n.ends_with("-setup.exe") && (n.contains("x64") || n.contains("x86_64"))
+                n.ends_with(".zip") && n.contains("portable") && (n.contains("x64") || n.contains("x86_64"))
             })
-            .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with("-setup.exe")))
-            .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with(".msi"))),
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    let n = a.name.to_lowercase();
+                    n.ends_with("-setup.exe") && (n.contains("x64") || n.contains("x86_64"))
+                })
+            })
+            .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with("-setup.exe"))),
         ("windows", "aarch64") => assets
             .iter()
             .find(|a| {
                 let n = a.name.to_lowercase();
-                n.ends_with("-setup.exe") && (n.contains("arm64") || n.contains("aarch64"))
+                n.ends_with(".zip") && n.contains("portable") && (n.contains("arm64") || n.contains("aarch64"))
+            })
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    let n = a.name.to_lowercase();
+                    n.ends_with("-setup.exe") && (n.contains("arm64") || n.contains("aarch64"))
+                })
             })
             .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with("-setup.exe"))),
         ("macos", "aarch64") => assets
@@ -537,11 +548,125 @@ fn download_single(
     Ok(())
 }
 
+#[cfg(windows)]
+fn dir_is_writable(dir: &Path) -> bool {
+    let probe = dir.join(".dinodisk_write_test");
+    match OpenOptions::new().write(true).create(true).truncate(true).open(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 fn launch_installer(dest: &PathBuf) -> Result<(), String> {
     #[cfg(windows)]
     {
-        std::process::Command::new(dest)
-            .spawn()
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let lower = dest.to_string_lossy().to_lowercase();
+        let dest_ps = dest.to_string_lossy().replace('\'', "''");
+
+        // Preferred path: in-place file replacement from portable .zip (no uninstall!)
+        if lower.ends_with(".zip") {
+            let current_exe = std::env::current_exe()
+                .map_err(|e| format!("Failed to resolve current exe path: {e}"))?;
+            let install_dir = current_exe
+                .parent()
+                .ok_or_else(|| "Failed to resolve install directory".to_string())?;
+            let pid = std::process::id();
+            let needs_elevation = !dir_is_writable(install_dir);
+
+            let update_dir = dest.parent().unwrap_or_else(|| Path::new("."));
+            let script_path = update_dir.join("apply-update.ps1");
+            let stage_dir = update_dir.join("stage");
+
+            let exe_ps = current_exe.to_string_lossy().replace('\'', "''");
+            let install_ps = install_dir.to_string_lossy().replace('\'', "''");
+            let stage_ps = stage_dir.to_string_lossy().replace('\'', "''");
+
+            let script = format!(
+                r#"$ErrorActionPreference = 'Stop'
+$targetPid = {pid}
+for ($i = 0; $i -lt 100; $i++) {{
+  if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
+  Start-Sleep -Milliseconds 150
+}}
+if (Test-Path '{stage_ps}') {{ Remove-Item -Recurse -Force '{stage_ps}' }}
+Expand-Archive -Path '{dest_ps}' -DestinationPath '{stage_ps}' -Force
+
+# Replace executable in-place without uninstalling
+$newExe = Get-ChildItem -Path '{stage_ps}' -Filter '*.exe' -File | Select-Object -First 1
+if ($newExe) {{
+  Copy-Item -Path $newExe.FullName -Destination '{exe_ps}' -Force
+}}
+
+# Replace bundled resources in-place if present
+$newRes = Join-Path '{stage_ps}' 'resources'
+if (Test-Path $newRes) {{
+  Copy-Item -Path $newRes -Destination '{install_ps}' -Recurse -Force
+}}
+
+Remove-Item -Recurse -Force '{stage_ps}' -ErrorAction SilentlyContinue
+Start-Process -FilePath '{exe_ps}'
+"#,
+                pid = pid,
+                stage_ps = stage_ps,
+                dest_ps = dest_ps,
+                exe_ps = exe_ps,
+                install_ps = install_ps
+            );
+
+            std::fs::write(&script_path, script)
+                .map_err(|e| format!("Failed to write updater script: {e}"))?;
+
+            let script_ps = script_path.to_string_lossy().replace('\'', "''");
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            if needs_elevation {
+                // Uses ShellExecute with RunAs so UAC prompts cleanly (fixes os error 740!)
+                let status = cmd
+                    .args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        &format!(
+                            "Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script_ps}\"' -Verb RunAs"
+                        ),
+                    ])
+                    .status()
+                    .map_err(|e| format!("Failed to request elevation: {e}"))?;
+                if !status.success() {
+                    return Err("Elevation was canceled or denied".into());
+                }
+            } else {
+                cmd.args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-File",
+                    &script_path.to_string_lossy(),
+                ])
+                .spawn()
+                .map_err(|e| format!("Failed to launch in-place updater: {e}"))?;
+            }
+            return Ok(());
+        }
+
+        // Fallback for -setup.exe / .msi: launch via ShellExecute RunAs (prevents os error 740)
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("Start-Process -FilePath '{dest_ps}' -Verb RunAs"),
+        ]);
+        cmd.spawn()
             .map_err(|e| format!("Failed to launch installer: {e}"))?;
         return Ok(());
     }
