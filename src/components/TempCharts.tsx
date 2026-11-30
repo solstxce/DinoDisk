@@ -44,10 +44,11 @@ function hexWithAlpha(hex: string, alpha: number): string {
 function fmtAxisTime(ts: number, spanMs: number): string {
   const d = new Date(ts);
   if (spanMs <= 36 * 3600_000) {
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  }
-  if (spanMs <= 14 * 86400_000) {
-    return d.toLocaleDateString([], { month: "short", day: "numeric" });
+    return d.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
   }
   return d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
@@ -263,9 +264,9 @@ export function TempChart({
       animationEasing: "cubicOut",
       grid: {
         top: hasDailyMax && !compact ? 32 : 16,
-        right: 16,
-        bottom: showZoom ? 54 : 26,
-        left: 44,
+        right: 14,
+        bottom: showZoom ? 54 : 28,
+        left: 38,
       },
       legend:
         hasDailyMax && !compact
@@ -279,6 +280,7 @@ export function TempChart({
           : undefined,
       tooltip: {
         trigger: "axis",
+        confine: true,
         backgroundColor: isDark ? "rgba(18, 18, 22, 0.94)" : "rgba(255, 255, 255, 0.96)",
         borderColor: isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(0, 0, 0, 0.12)",
         borderWidth: 1,
@@ -316,11 +318,16 @@ export function TempChart({
       xAxis: {
         type: "time",
         boundaryGap: false,
+        splitNumber: compact ? 3 : 4,
         axisLine: { lineStyle: { color: isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.1)" } },
         axisTick: { show: false },
         axisLabel: {
           color: isDark ? "#71717a" : "#71717a",
-          fontSize: 11,
+          fontSize: 10,
+          margin: 10,
+          hideOverlap: true,
+          alignMinLabel: "left",
+          alignMaxLabel: "right",
           formatter: (val: number) => fmtAxisTime(val, spanMs),
         },
         splitLine: { show: false },

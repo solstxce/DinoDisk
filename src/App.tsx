@@ -32,10 +32,11 @@ import {
   type TileConfig,
 } from "@/lib/layout";
 import { DiskDetail } from "@/components/DiskDetail";
+import { applyTheme, loadSavedTheme, type ThemeMode } from "@/lib/themes";
 import type { DiskInfo } from "@/types";
 import { cn } from "@/lib/utils";
 
-const REFRESH_MS = 60_000;
+const REFRESH_MS = 10_000;
 
 export default function App() {
   const [disks, setDisks] = useState<DiskInfo[]>([]);
@@ -48,8 +49,19 @@ export default function App() {
   const [importNote, setImportNote] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [themePresetId, setThemePresetId] = useState<string>(() => loadSavedTheme().presetId);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadSavedTheme().mode);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [layout, setLayout] = useState<LayoutState>(loadLayoutState);
+  const [layout, setLayout] = useState<LayoutState>(() => {
+    const saved = loadLayoutState();
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      return { ...saved, sidebarCollapsed: true };
+    }
+    return saved;
+  });
+  const [exitToast, setExitToast] = useState(false);
+  const lastBackRef = useRef(0);
+  const exitToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateChecking, setUpdateChecking] = useState(false);
@@ -98,8 +110,54 @@ export default function App() {
   }, [updateInfo]);
 
   useEffect(() => {
+    applyTheme(themePresetId, themeMode);
+  }, [themePresetId, themeMode]);
+
+  useEffect(() => {
     saveLayoutState(layout);
   }, [layout]);
+
+  useEffect(() => {
+    const win = window as Window & { __dinodiskHandleBack?: () => "handled" | "exit" };
+    win.__dinodiskHandleBack = () => {
+      // 1. Close open popovers (e.g., ThemeSwitcher)
+      const popEvt = new CustomEvent("dinodisk-back-popover", { cancelable: true });
+      window.dispatchEvent(popEvt);
+      if (popEvt.defaultPrevented) return "handled";
+
+      // 2. Close Settings drawer
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return "handled";
+      }
+
+      // 3. Close mobile drives drawer
+      if (window.innerWidth < 768 && !layout.sidebarCollapsed) {
+        setLayout((prev) => ({ ...prev, sidebarCollapsed: true }));
+        return "handled";
+      }
+
+      // 4. Return from sub-tabs (Temperature/Attributes/NVMe/Self-tests) to Overview
+      const tabEvt = new CustomEvent("dinodisk-back", { cancelable: true });
+      window.dispatchEvent(tabEvt);
+      if (tabEvt.defaultPrevented) return "handled";
+
+      // 5. Double-back to exit protection
+      const now = Date.now();
+      if (now - lastBackRef.current < 2000) {
+        setExitToast(false);
+        return "exit";
+      }
+      lastBackRef.current = now;
+      setExitToast(true);
+      if (exitToastTimer.current) clearTimeout(exitToastTimer.current);
+      exitToastTimer.current = setTimeout(() => setExitToast(false), 2000);
+      return "handled";
+    };
+    return () => {
+      delete win.__dinodiskHandleBack;
+    };
+  }, [settingsOpen, layout.sidebarCollapsed]);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -231,10 +289,16 @@ export default function App() {
       setUpdateProgress(event.payload);
     });
 
+    const onUsbChanged = () => {
+      scan();
+    };
+    window.addEventListener("dinodisk-usb-changed", onUsbChanged);
+
     // Silent background update check on startup
     checkForUpdate(true);
 
     return () => {
+      window.removeEventListener("dinodisk-usb-changed", onUsbChanged);
       unlistenSelect.then((fn) => fn());
       unlistenRefresh.then((fn) => fn());
       unlistenUpdate.then((fn) => fn());
@@ -287,10 +351,10 @@ export default function App() {
   const hasSelection = disks.length > 0 && selected < disks.length;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       {/* Top Header */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border/80 bg-card/30 px-4">
-        <div className="flex items-center gap-2.5">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-card/30 px-2.5 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
           <Button
             size="sm"
             variant="ghost"
@@ -300,7 +364,7 @@ export default function App() {
                 sidebarCollapsed: !prev.sidebarCollapsed,
               }))
             }
-            className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+            className="h-8 w-8 shrink-0 p-0 text-muted-foreground hover:text-foreground"
             title={layout.sidebarCollapsed ? "Show drives sidebar" : "Hide drives sidebar"}
           >
             {layout.sidebarCollapsed ? (
@@ -312,32 +376,39 @@ export default function App() {
           <img
             src="/app-icon.png"
             alt="DinoDisk"
-            className="h-8 w-8 rounded-lg shadow-xs"
+            className="h-7 w-7 shrink-0 rounded-lg shadow-xs sm:h-8 sm:w-8"
           />
-          <div>
-            <h1 className="text-sm font-semibold leading-tight tracking-tight">DinoDisk</h1>
-            <p className="text-[11px] leading-tight text-muted-foreground">
+          <div className="min-w-0">
+            <h1 className="truncate text-sm font-semibold leading-tight tracking-tight">DinoDisk</h1>
+            <p className="hidden truncate text-[11px] leading-tight text-muted-foreground sm:block">
               Drive health &amp; thermal monitor
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {updateInfo?.updateAvailable && (
             <Button
               size="sm"
               variant="outline"
               onClick={() => setSettingsOpen(true)}
-              className="gap-1.5 border-emerald-500/40 bg-emerald-500/10 text-xs text-emerald-400 hover:bg-emerald-500/20 hover:text-emerald-300"
+              className="hidden gap-1.5 border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs text-emerald-400 hover:bg-emerald-500/20 hover:text-emerald-300 md:inline-flex"
             >
               <ArrowUpCircle className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Update v{updateInfo.latestVersion}</span>
+              <span>Update v{updateInfo.latestVersion}</span>
             </Button>
           )}
 
-          <ThemeSwitcher />
+          <div className="hidden md:flex">
+            <ThemeSwitcher
+              presetId={themePresetId}
+              mode={themeMode}
+              onPresetChange={setThemePresetId}
+              onModeChange={setThemeMode}
+            />
+          </div>
 
-          <Button size="sm" variant="outline" onClick={() => scan()} disabled={loading}>
+          <Button size="sm" variant="outline" onClick={() => scan()} disabled={loading} className="px-2 sm:px-2.5">
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
             <span className="hidden sm:inline">Refresh</span>
           </Button>
@@ -346,7 +417,7 @@ export default function App() {
             size="sm"
             variant="outline"
             onClick={toggleFullscreen}
-            className="w-8 px-0"
+            className="hidden w-8 px-0 md:inline-flex"
             title={isFullscreen ? "Exit fullscreen (F11)" : "Enter fullscreen (F11)"}
           >
             {isFullscreen ? (
@@ -369,13 +440,19 @@ export default function App() {
       </header>
 
       {/* Main Split View */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {/* Resizable Sidebar */}
         {!layout.sidebarCollapsed && (
           <>
+            <div
+              onClick={() =>
+                setLayout((prev) => ({ ...prev, sidebarCollapsed: true }))
+              }
+              className="fixed inset-0 z-20 bg-black/50 md:hidden"
+            />
             <aside
               style={{ width: layout.sidebarWidth }}
-              className="flex h-full shrink-0 flex-col overflow-hidden border-r border-border/80 bg-sidebar/40"
+              className="fixed inset-y-0 left-0 z-30 flex h-full max-w-[85vw] shrink-0 flex-col overflow-hidden border-r border-border/80 bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:z-auto md:max-w-none md:bg-sidebar/40 md:pt-0 md:pb-0"
             >
               {/* Sidebar Header */}
               <div className="flex h-10 shrink-0 items-center justify-between border-b border-border/60 px-4">
@@ -429,7 +506,12 @@ export default function App() {
                       disk={disk}
                       index={i}
                       selected={selected === i}
-                      onSelect={setSelected}
+                      onSelect={(idx) => {
+                        setSelected(idx);
+                        if (window.innerWidth < 768) {
+                          setLayout((prev) => ({ ...prev, sidebarCollapsed: true }));
+                        }
+                      }}
                       samples={tempSeries(history, disk)}
                     />
                   ))}
@@ -459,7 +541,7 @@ export default function App() {
               }
               title="Drag to resize sidebar (double-click to reset)"
               className={cn(
-                "w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-primary/40",
+                "hidden w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-primary/40 md:block",
                 resizingSidebar && "bg-primary/60",
               )}
             />
@@ -467,7 +549,7 @@ export default function App() {
         )}
 
         {/* Detail Pane — Full-bleed responsive canvas */}
-        <main className="min-w-0 flex-1 overflow-y-auto p-5 lg:p-6">
+        <main className="min-w-0 flex-1 overflow-y-auto p-3.5 sm:p-5 lg:p-6">
           {hasSelection ? (
             <DiskDetail
               disk={disks[selected]}
@@ -498,8 +580,8 @@ export default function App() {
         </main>
       </div>
 
-      {/* Footer */}
-      <footer className="flex h-8 shrink-0 items-center justify-between border-t border-border/80 bg-card/20 px-5 text-[11px] text-muted-foreground">
+      {/* Footer (desktop only — hidden on mobile so it never sticks while scrolling) */}
+      <footer className="hidden h-8 shrink-0 items-center justify-between border-t border-border/80 bg-card/20 px-5 text-[11px] text-muted-foreground md:flex">
         <span className="tabular-nums">
           {disks.length} drive{disks.length === 1 ? "" : "s"} · data via smartctl
           {version ? ` (${version})` : ""}
@@ -509,10 +591,14 @@ export default function App() {
         </span>
       </footer>
 
-      {/* Settings Drawer */}
+      {/* Settings Page / Drawer */}
       <SettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        presetId={themePresetId}
+        mode={themeMode}
+        onPresetChange={setThemePresetId}
+        onModeChange={setThemeMode}
         autoRefresh={autoRefresh}
         onAutoRefreshChange={setAutoRefresh}
         importing={importing}
@@ -530,6 +616,11 @@ export default function App() {
         onCheckUpdate={() => checkForUpdate(false)}
         onInstallUpdate={installUpdate}
       />
+      {exitToast && (
+        <div className="pointer-events-none fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 -translate-x-1/2 rounded-full border border-border/80 bg-popover/95 px-4 py-2 text-xs font-medium text-popover-foreground shadow-lg backdrop-blur-sm">
+          Press back again to exit
+        </div>
+      )}
     </div>
   );
 }
