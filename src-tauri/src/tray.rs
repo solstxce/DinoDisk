@@ -14,30 +14,30 @@ static SHOW_DRIVE_TRAYS: AtomicBool = AtomicBool::new(true);
 static DRIVE_TRAY_IDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static LAST_DISKS: Mutex<Vec<DiskInfo>> = Mutex::new(Vec::new());
 
-// Crisp 5x7 pixel bitmap font for digits 0-9 and '-'
-const FONT_5X7: [[u8; 7]; 11] = [
+// Bold 6x9 pixel bitmap font (thick 2px strokes) for razor-sharp legibility even at 16x16 Windows tray scaling
+const FONT_6X9: [[u8; 9]; 11] = [
     // 0
-    [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+    [0b011110, 0b110011, 0b110011, 0b110011, 0b110011, 0b110011, 0b110011, 0b110011, 0b011110],
     // 1
-    [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+    [0b001100, 0b011100, 0b111100, 0b001100, 0b001100, 0b001100, 0b001100, 0b001100, 0b111111],
     // 2
-    [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+    [0b011110, 0b110011, 0b000011, 0b000110, 0b001100, 0b011000, 0b110000, 0b110000, 0b111111],
     // 3
-    [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+    [0b011110, 0b110011, 0b000011, 0b001110, 0b001110, 0b000011, 0b000011, 0b110011, 0b011110],
     // 4
-    [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+    [0b000110, 0b001110, 0b011110, 0b110110, 0b110110, 0b111111, 0b000110, 0b000110, 0b000110],
     // 5
-    [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+    [0b111111, 0b110000, 0b110000, 0b111110, 0b000011, 0b000011, 0b000011, 0b110011, 0b011110],
     // 6
-    [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
+    [0b011110, 0b110011, 0b110000, 0b111110, 0b110011, 0b110011, 0b110011, 0b110011, 0b011110],
     // 7
-    [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+    [0b111111, 0b110011, 0b000011, 0b000110, 0b001100, 0b001100, 0b011000, 0b011000, 0b011000],
     // 8
-    [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+    [0b011110, 0b110011, 0b110011, 0b011110, 0b011110, 0b110011, 0b110011, 0b110011, 0b011110],
     // 9
-    [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b11100],
+    [0b011110, 0b110011, 0b110011, 0b110011, 0b011111, 0b000011, 0b000011, 0b110011, 0b011110],
     // - (index 10)
-    [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
+    [0b000000, 0b000000, 0b000000, 0b000000, 0b111111, 0b111111, 0b000000, 0b000000, 0b000000],
 ];
 
 fn glyph_index(c: char) -> usize {
@@ -47,26 +47,27 @@ fn glyph_index(c: char) -> usize {
     }
 }
 
-/// Render a crisp 32x32 RGBA rounded temperature badge (Hard Disk Sentinel style)
+/// Render a high-contrast, razor-sharp 32x32 RGBA temperature badge (Hard Disk Sentinel style).
+/// Uses a solid deep-saturated fill and bold 12x18 pixel digits with no blurry thin borders or shadows.
 fn render_temp_badge(temp: Option<f64>, status: &str) -> Image<'static> {
     const W: usize = 32;
     const H: usize = 32;
     let mut rgba = vec![0u8; W * H * 4];
 
-    // Background & border colors by thermal / health state
-    let (bg, border): ([u8; 4], [u8; 4]) = if status == "critical" {
-        ([220, 38, 38, 255], [254, 202, 202, 255])
+    // Deep, high-contrast backgrounds so crisp white digits pop at 16x16 / 20x20 / 24x24 / 32x32
+    let bg: [u8; 4] = if status == "critical" {
+        [185, 28, 28, 255] // Deep crimson
     } else {
         match temp {
-            None => ([63, 63, 70, 255], [161, 161, 170, 255]),
-            Some(t) if t >= 55.0 => ([220, 38, 38, 255], [252, 165, 165, 255]),
-            Some(t) if t >= 45.0 => ([217, 119, 6, 255], [253, 230, 138, 255]),
-            Some(_) => ([5, 150, 105, 255], [110, 231, 183, 255]),
+            None => [55, 65, 81, 255],          // Slate gray
+            Some(t) if t >= 55.0 => [185, 28, 28, 255], // Hot red
+            Some(t) if t >= 45.0 => [180, 83, 9, 255],  // Warm amber
+            Some(_) => [4, 120, 87, 255],       // Optimal emerald
         }
     };
 
-    // Draw rounded rectangle (radius 6) with 1px crisp accent border
-    let r = 6.0f32;
+    // Full-bleed crisp rounded square (radius 4)
+    let r = 4.0f32;
     for y in 0..H {
         for x in 0..W {
             let fx = x as f32 + 0.5;
@@ -76,49 +77,35 @@ fn render_temp_badge(temp: Option<f64>, status: &str) -> Image<'static> {
             let dist = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
             if dist <= r {
                 let idx = (y * W + x) * 4;
-                let on_border = x == 0
-                    || x == W - 1
-                    || y == 0
-                    || y == H - 1
-                    || dist >= r - 1.2;
-                let col = if on_border { border } else { bg };
-                rgba[idx..idx + 4].copy_from_slice(&col);
+                rgba[idx..idx + 4].copy_from_slice(&bg);
             }
         }
     }
 
-    // Format temperature text (e.g., "38", "54", "--")
+    // Format temperature text (e.g. "38", "47", "--")
     let text = match temp {
         Some(t) => format!("{}", (t.round() as i64).clamp(0, 99)),
         None => "--".to_string(),
     };
     let chars: Vec<char> = text.chars().collect();
-    let scale: usize = 2; // 10x14 per digit
-    let char_w = 5 * scale;
-    let char_h = 7 * scale;
+    let scale: usize = 2; // 12x18 per bold digit
+    let char_w = 6 * scale;
+    let char_h = 9 * scale;
     let gap = 2usize;
     let total_w = chars.len() * char_w + chars.len().saturating_sub(1) * gap;
     let start_x = (W.saturating_sub(total_w)) / 2;
-    let start_y = (H.saturating_sub(char_h)) / 2 + 1;
+    let start_y = (H.saturating_sub(char_h)) / 2;
 
-    // Draw subtle drop shadow + crisp white digits
     for (ci, ch) in chars.iter().enumerate() {
-        let glyph = FONT_5X7[glyph_index(*ch)];
+        let glyph = FONT_6X9[glyph_index(*ch)];
         let ox = start_x + ci * (char_w + gap);
         for (row, bits) in glyph.iter().enumerate() {
-            for col in 0..5 {
-                if (bits >> (4 - col)) & 1 == 1 {
+            for col in 0..6 {
+                if (bits >> (5 - col)) & 1 == 1 {
                     for sy in 0..scale {
                         for sx in 0..scale {
                             let px = ox + col * scale + sx;
                             let py = start_y + row * scale + sy;
-                            if px + 1 < W && py + 1 < H {
-                                // subtle shadow
-                                let sidx = ((py + 1) * W + (px + 1)) * 4;
-                                rgba[sidx] = (rgba[sidx] as u16 * 5 / 10) as u8;
-                                rgba[sidx + 1] = (rgba[sidx + 1] as u16 * 5 / 10) as u8;
-                                rgba[sidx + 2] = (rgba[sidx + 2] as u16 * 5 / 10) as u8;
-                            }
                             if px < W && py < H {
                                 let idx = (py * W + px) * 4;
                                 rgba[idx..idx + 4].copy_from_slice(&[255, 255, 255, 255]);
@@ -126,16 +113,6 @@ fn render_temp_badge(temp: Option<f64>, status: &str) -> Image<'static> {
                         }
                     }
                 }
-            }
-        }
-    }
-
-    // Small degree indicator dot in top-right when temp is known
-    if temp.is_some() {
-        for dy in 4..7 {
-            for dx in 25..28 {
-                let idx = (dy * W + dx) * 4;
-                rgba[idx..idx + 4].copy_from_slice(&[255, 255, 255, 220]);
             }
         }
     }

@@ -93,7 +93,31 @@ jobs:
             rpm \
             zstd \
             squashfs-tools \
-            file
+            file \
+            smartmontools
+
+      - name: Bundle native smartctl for Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          rm -f src-tauri/resources/smartmontools/smartctl.exe
+          cp "$(command -v smartctl)" src-tauri/resources/smartmontools/smartctl
+          chmod +x src-tauri/resources/smartmontools/smartctl
+          if [ -f /usr/share/smartmontools/drivedb.h ]; then
+            cp /usr/share/smartmontools/drivedb.h src-tauri/resources/smartmontools/drivedb.h
+          fi
+
+      - name: Bundle native smartctl for macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          brew install smartmontools
+          rm -f src-tauri/resources/smartmontools/smartctl.exe
+          cp "$(brew --prefix smartmontools)/sbin/smartctl" src-tauri/resources/smartmontools/smartctl
+          chmod +x src-tauri/resources/smartmontools/smartctl
+          if [ -f "$(brew --prefix smartmontools)/share/smartmontools/drivedb.h" ]; then
+            cp "$(brew --prefix smartmontools)/share/smartmontools/drivedb.h" src-tauri/resources/smartmontools/drivedb.h
+          fi
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
@@ -112,10 +136,11 @@ jobs:
           OUT_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/zst"
           mkdir -p "$OUT_DIR"
 
-          # 1. Portable .tar.zst archive
+          # 1. Portable .tar.zst archive (includes bundled smartctl)
           STAGE="dinodisk-${VERSION}-${{ matrix.arch_label }}"
-          mkdir -p "$STAGE"
+          mkdir -p "$STAGE/resources/smartmontools"
           cp "$BIN" "$STAGE/dinodisk"
+          cp src-tauri/resources/smartmontools/* "$STAGE/resources/smartmontools/"
           cp "src-tauri/icons/128x128.png" "$STAGE/dinodisk.png"
           cat > "$STAGE/dinodisk.desktop" <<'EOF'
           [Desktop Entry]
@@ -129,12 +154,13 @@ jobs:
           tar --zstd -cf "$OUT_DIR/DinoDisk_${VERSION}_${{ matrix.arch_label }}.tar.zst" "$STAGE"
           rm -rf "$STAGE"
 
-          # 2. Arch Linux .pkg.tar.zst package
+          # 2. Arch Linux .pkg.tar.zst package (includes bundled smartctl)
           ARCH_NAME=$([ "${{ matrix.arch_label }}" = "linux-arm64" ] && echo "aarch64" || echo "x86_64")
           PKG_DIR="arch-pkg"
-          mkdir -p "$PKG_DIR/usr/bin" "$PKG_DIR/usr/share/applications" "$PKG_DIR/usr/share/icons/hicolor/128x128/apps"
+          mkdir -p "$PKG_DIR/usr/bin" "$PKG_DIR/usr/lib/dinodisk/resources/smartmontools" "$PKG_DIR/usr/share/applications" "$PKG_DIR/usr/share/icons/hicolor/128x128/apps"
           cp "$BIN" "$PKG_DIR/usr/bin/dinodisk"
           chmod 755 "$PKG_DIR/usr/bin/dinodisk"
+          cp src-tauri/resources/smartmontools/* "$PKG_DIR/usr/lib/dinodisk/resources/smartmontools/"
           cp "src-tauri/icons/128x128.png" "$PKG_DIR/usr/share/icons/hicolor/128x128/apps/dinodisk.png"
           cat > "$PKG_DIR/usr/share/applications/dinodisk.desktop" <<'EOF'
           [Desktop Entry]

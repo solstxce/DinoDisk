@@ -1,6 +1,6 @@
 [package]
 name = "dinodisk"
-version = "0.0.8"
+version = "0.0.9"
 description = "DinoDisk — Drive health & thermal monitor"
 authors = ["you"]
 edition = "2024"

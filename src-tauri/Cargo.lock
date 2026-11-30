@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "dinodisk"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "rayon",
  "reqwest 0.12.28",

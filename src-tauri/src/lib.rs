@@ -78,12 +78,35 @@ fn smartctl_path() -> &'static PathBuf {
             return PathBuf::from(explicit);
         }
         let mut candidates: Vec<PathBuf> = Vec::new();
-        // Prefer bundled smartctl shipped with the standalone DinoDisk installer
+        // Prefer bundled smartctl shipped with the standalone DinoDisk package on all OSes
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
-                candidates.push(dir.join("resources").join("smartmontools").join("smartctl.exe"));
-                candidates.push(dir.join("smartmontools").join("smartctl.exe"));
-                candidates.push(dir.join("smartctl.exe"));
+                #[cfg(windows)]
+                {
+                    candidates.push(dir.join("resources").join("smartmontools").join("smartctl.exe"));
+                    candidates.push(dir.join("smartmontools").join("smartctl.exe"));
+                    candidates.push(dir.join("smartctl.exe"));
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    // Inside DinoDisk.app/Contents/MacOS -> ../Resources/resources/smartmontools/smartctl
+                    if let Some(contents) = dir.parent() {
+                        candidates.push(
+                            contents
+                                .join("Resources")
+                                .join("resources")
+                                .join("smartmontools")
+                                .join("smartctl"),
+                        );
+                    }
+                    candidates.push(dir.join("resources").join("smartmontools").join("smartctl"));
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    candidates.push(dir.join("resources").join("smartmontools").join("smartctl"));
+                    candidates.push(PathBuf::from("/usr/lib/DinoDisk/resources/smartmontools/smartctl"));
+                    candidates.push(PathBuf::from("/usr/lib/dinodisk/resources/smartmontools/smartctl"));
+                }
             }
         }
         candidates.push(PathBuf::from("smartctl"));
@@ -556,6 +579,11 @@ fn smartctl_version() -> Result<String, String> {
 }
 
 #[tauri::command]
+fn has_hds_database() -> bool {
+    std::path::Path::new(&hds::default_sta_path()).is_file()
+}
+
+#[tauri::command]
 fn import_hds_history() -> Result<Vec<hds::HdsDaySample>, String> {
     hds::parse_sta(&hds::default_sta_path())
 }
@@ -654,17 +682,15 @@ pub fn run() {
         .setup(|app| {
             tray::init_tray(app.handle())?;
 
-            // Keep tray temperature badges fresh when the main window is hidden in tray
+            // Keep tray temperature badges accurate & live every 15s (even when minimized/hidden)
+            // and push live updates to the frontend so UI and tray stay 100% in sync.
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_secs(60));
-                let is_visible = handle
-                    .get_webview_window("main")
-                    .and_then(|w| w.is_visible().ok())
-                    .unwrap_or(false);
-                if !is_visible {
-                    if let Ok(disks) = scan_disks_inner() {
-                        tray::sync_tray(&handle, &disks);
+                std::thread::sleep(std::time::Duration::from_secs(15));
+                if let Ok(disks) = scan_disks_inner() {
+                    tray::sync_tray(&handle, &disks);
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let _ = tauri::Emitter::emit(&window, "disks-updated", &disks);
                     }
                 }
             });
@@ -681,6 +707,7 @@ pub fn run() {
             scan_disks,
             run_self_test,
             smartctl_version,
+            has_hds_database,
             import_hds_history,
             restart_as_admin,
             list_volumes,

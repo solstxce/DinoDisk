@@ -16,6 +16,8 @@ import {
   ArrowUpCircle,
   Activity,
   PieChart,
+  Download,
+  X,
 } from "lucide-react";
 import { DiskCard } from "@/components/DiskCard";
 import { SpaceAnalyzer } from "@/components/SpaceAnalyzer";
@@ -38,7 +40,8 @@ import { DiskDetail } from "@/components/DiskDetail";
 import type { DiskInfo } from "@/types";
 import { cn } from "@/lib/utils";
 
-const REFRESH_MS = 60_000;
+const REFRESH_MS = 15_000;
+const HDS_PROMPT_KEY = "dinodisk.hds.prompted";
 
 export default function App() {
   const [disks, setDisks] = useState<DiskInfo[]>([]);
@@ -50,6 +53,7 @@ export default function App() {
   const [history, setHistory] = useState<Record<string, TempSample[]>>({});
   const [importNote, setImportNote] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [showHdsPrompt, setShowHdsPrompt] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [appMode, setAppMode] = useState<"health" | "space">("health");
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -196,6 +200,12 @@ export default function App() {
         setImportNote(imported > 0 ? `Imported ${imported} days` : "No new history found");
         return merged;
       });
+      try {
+        localStorage.setItem(HDS_PROMPT_KEY, "imported");
+      } catch {
+        // ignore
+      }
+      setShowHdsPrompt(false);
     } catch (e) {
       setImportNote(String(e));
     } finally {
@@ -231,6 +241,13 @@ export default function App() {
     const unlistenRefresh = listen("tray-refresh", () => {
       scan();
     });
+    const unlistenDisks = listen<DiskInfo[]>("disks-updated", (event) => {
+      if (Array.isArray(event.payload) && event.payload.length > 0) {
+        setDisks(event.payload);
+        setHistory(recordTemps(event.payload));
+        setSelected((s) => Math.min(s, Math.max(0, event.payload.length - 1)));
+      }
+    });
     const unlistenUpdate = listen<UpdateProgress>("update-progress", (event) => {
       setUpdateProgress(event.payload);
     });
@@ -238,9 +255,25 @@ export default function App() {
     // Silent background update check on startup
     checkForUpdate(true);
 
+    // Auto-detect existing Hard Disk Sentinel database and prompt user once
+    let alreadyPrompted = false;
+    try {
+      alreadyPrompted = Boolean(localStorage.getItem(HDS_PROMPT_KEY));
+    } catch {
+      alreadyPrompted = true;
+    }
+    if (!alreadyPrompted) {
+      invoke<boolean>("has_hds_database")
+        .then((exists) => {
+          if (exists) setShowHdsPrompt(true);
+        })
+        .catch(() => {});
+    }
+
     return () => {
       unlistenSelect.then((fn) => fn());
       unlistenRefresh.then((fn) => fn());
+      unlistenDisks.then((fn) => fn());
       unlistenUpdate.then((fn) => fn());
     };
   }, [scan, checkForUpdate]);
@@ -400,6 +433,44 @@ export default function App() {
           </Button>
         </div>
       </header>
+
+      {/* One-time Auto-Import Hard Disk Sentinel Prompt */}
+      {showHdsPrompt && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-primary/30 bg-primary/10 px-5 py-2 text-xs">
+          <div className="flex items-center gap-2 text-foreground">
+            <Download className="h-3.5 w-3.5 shrink-0 text-primary" />
+            <span>
+              <strong>Hard Disk Sentinel</strong> history detected on this PC. Would you like to import your historical drive temperatures?
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              onClick={importHds}
+              disabled={importing}
+              className="h-7 px-2.5 text-xs"
+            >
+              {importing ? "Importing…" : "Import Now"}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                try {
+                  localStorage.setItem(HDS_PROMPT_KEY, "dismissed");
+                } catch {
+                  // ignore
+                }
+                setShowHdsPrompt(false);
+              }}
+              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+              Not Now
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Main Workspace */}
       {appMode === "space" ? (
