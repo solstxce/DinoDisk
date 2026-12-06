@@ -26,6 +26,10 @@ use crate::engine::{
     APP_VERSION,
 };
 
+const FONT_REGULAR: &[u8] = include_bytes!("../assets/fonts/Montserrat-Regular.ttf");
+const FONT_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Montserrat-Medium.ttf");
+const FONT_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Montserrat-SemiBold.ttf");
+
 const WM_PROGRESS: u32 = WM_APP + 1;
 const WM_FINISHED: u32 = WM_APP + 2;
 
@@ -440,12 +444,12 @@ unsafe fn paint(st: &UiState) {
         GdipDrawRectangle(g, outer_pen, 0.5, 0.5, w as f32 - 1.0, h as f32 - 1.0);
         GdipDeletePen(outer_pen);
 
-        let f_brand = make_font("Segoe UI Semibold", st.s(20), FW_NORMAL as i32);
-        let f_title = make_font("Segoe UI Semibold", st.s(19), FW_NORMAL as i32);
-        let f_sub = make_font("Segoe UI", st.s(13), FW_NORMAL as i32);
-        let f_label = make_font("Segoe UI", st.s(12), FW_NORMAL as i32);
-        let f_body = make_font("Segoe UI", st.s(14), FW_NORMAL as i32);
-        let f_btn = make_font("Segoe UI Semibold", st.s(13), FW_NORMAL as i32);
+        let f_brand = make_font("Montserrat SemiBold", st.s(20), FW_NORMAL as i32);
+        let f_title = make_font("Montserrat SemiBold", st.s(18), FW_NORMAL as i32);
+        let f_sub = make_font("Montserrat", st.s(12), FW_NORMAL as i32);
+        let f_label = make_font("Montserrat Medium", st.s(11), FW_NORMAL as i32);
+        let f_body = make_font("Montserrat Medium", st.s(13), FW_NORMAL as i32);
+        let f_btn = make_font("Montserrat SemiBold", st.s(13), FW_NORMAL as i32);
         let f_win = make_font("Segoe UI", st.s(15), FW_NORMAL as i32);
 
         // ---- Left Brand Rail ----
@@ -1176,6 +1180,21 @@ pub fn run_gui(force_uninstall: bool, custom_dir: Option<PathBuf>) {
         };
         GdiplusStartup(&mut gp_token, &gp_input, std::ptr::null_mut());
 
+        // Register embedded Montserrat fonts in memory (exact match with DinoDisk Graphite UI)
+        let mut font_handles = Vec::with_capacity(3);
+        for bytes in [FONT_REGULAR, FONT_MEDIUM, FONT_SEMIBOLD] {
+            let mut count: u32 = 0;
+            let h = AddFontMemResourceEx(
+                bytes.as_ptr() as *const _,
+                bytes.len() as u32,
+                std::ptr::null(),
+                &mut count,
+            );
+            if !h.is_null() {
+                font_handles.push(h);
+            }
+        }
+
         let existing = detect_existing();
         let action = action_for(&existing, force_uninstall);
         let dir = custom_dir.unwrap_or_else(|| existing.dir.clone());
@@ -1272,6 +1291,9 @@ pub fn run_gui(force_uninstall: bool, custom_dir: Option<PathBuf>) {
         }
 
         let _ = Box::from_raw(raw_ptr);
+        for h in font_handles {
+            RemoveFontMemResourceEx(h);
+        }
         GdiplusShutdown(gp_token);
     }
 }
