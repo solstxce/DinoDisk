@@ -8,12 +8,6 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 
 class MainActivity : NativeActivity() {
-  companion object {
-    init {
-      System.loadLibrary("c++_shared")
-    }
-  }
-
   private external fun nativeOnTrimMemory()
 
   override fun onTrimMemory(level: Int) {
