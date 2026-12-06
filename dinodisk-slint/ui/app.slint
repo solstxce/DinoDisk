@@ -599,6 +599,8 @@ export component AppWindow inherits Window {
     in-out property <string> sunburst-center-pct: "";
     in-out property <float> sunburst-reveal: 1.0;
     animate sunburst-reveal { duration: 240ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+    in-out property <length> space-side-w: 330px;
+    in-out property <length> sunburst-h: 340px;
     in-out property <string> space-path: "";
     in-out property <string> space-summary: "Select a drive to analyze disk usage";
     in-out property <bool> space-scanning: false;
@@ -1652,8 +1654,12 @@ export component AppWindow inherits Window {
                     height: 78px;
                     border-radius: Theme.radius-card;
                     background: vta.has-hover ? Theme.card-hover : Theme.card;
-                    border-width: 1px;
+                    border-width: Theme.border-w;
                     border-color: Theme.border;
+                    drop-shadow-offset-x: Theme.shadow-x;
+                    drop-shadow-offset-y: Theme.shadow-y;
+                    drop-shadow-blur: Theme.shadow-blur;
+                    drop-shadow-color: Theme.shadow-color;
                     vta := TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.scan-volume(v.mount); }
@@ -1671,6 +1677,7 @@ export component AppWindow inherits Window {
                             border-radius: 3px;
                             background: Theme.surface-recessed;
                             Rectangle {
+                                x: 0px;
                                 width: parent.width * v.percent;
                                 height: 100%;
                                 border-radius: 3px;
@@ -1742,213 +1749,388 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Main Space 3-Pane Split: Live Sunburst (left) + Folder List (middle) + Review Queue (right)
+            // Main Space Adjustable Split: Sunburst + Review Queue (left) | Draggable Divider | Folder List (right)
             HorizontalLayout {
                 vertical-stretch: 1;
-                spacing: 12px;
+                spacing: 4px;
 
-                // Left: SquirrelDisk-style Live Sunburst Chart Card
-                if root.space-scanning || root.sunburst-wedges.length > 0: Rectangle {
-                    width: 288px;
-                    border-radius: Theme.radius-card;
-                    background: Theme.card;
-                    border-width: Theme.border-w;
-                    border-color: Theme.border;
-                    drop-shadow-offset-x: Theme.shadow-x;
-                    drop-shadow-offset-y: Theme.shadow-y;
-                    drop-shadow-blur: Theme.shadow-blur;
-                    drop-shadow-color: Theme.shadow-color;
+                // Left Column: Disk Sunburst (top) + Draggable Horizontal Splitter + Review Queue (bottom)
+                VerticalLayout {
+                    width: root.space-side-w;
+                    spacing: 4px;
 
-                    VerticalLayout {
-                        padding: 14px;
-                        spacing: 10px;
+                    // Top: Live Sunburst Chart Card
+                    if root.space-scanning || root.sunburst-wedges.length > 0: Rectangle {
+                        height: root.sunburst-h;
+                        border-radius: Theme.radius-card;
+                        background: Theme.card;
+                        border-width: Theme.border-w;
+                        border-color: Theme.border;
+                        drop-shadow-offset-x: Theme.shadow-x;
+                        drop-shadow-offset-y: Theme.shadow-y;
+                        drop-shadow-blur: Theme.shadow-blur;
+                        drop-shadow-color: Theme.shadow-color;
 
-                        HorizontalLayout {
-                            alignment: space-between;
-                            Text {
-                                text: root.space-scanning ? "Live Sunburst" : "Disk Sunburst";
-                                font-size: 13px;
-                                font-weight: 600;
-                                color: Theme.text;
-                                vertical-alignment: center;
-                            }
-                            if root.space-scanning: Text {
-                                text: "Building…";
-                                font-size: 10.5px;
-                                font-weight: 600;
-                                color: Theme.good;
-                                vertical-alignment: center;
-                            }
-                        }
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 8px;
 
-                        // Interactive 248x248 multi-ring Sunburst canvas with smooth zoom-fade transition
-                        sb-canvas := Rectangle {
-                            width: 248px;
-                            height: 248px;
-                            x: (parent.width - self.width) / 2;
-
-                            property <float> dino-phase: mod(animation-tick() / 1ms, 850.0) / 850.0;
-                            property <float> dino-bob: abs(sin(dino-phase * 360deg)) * 3.0;
-
-                            // Smoothly animated Sunburst rings container
-                            Rectangle {
-                                width: 248px * (0.86 + 0.14 * root.sunburst-reveal);
-                                height: 248px * (0.86 + 0.14 * root.sunburst-reveal);
-                                x: (parent.width - self.width) / 2;
-                                y: (parent.height - self.height) / 2;
-                                opacity: 0.3 + 0.7 * root.sunburst-reveal;
-
-                                // Subtle track ring while building
-                                Path {
-                                    width: 100%;
-                                    height: 100%;
-                                    viewbox-x: 0;
-                                    viewbox-y: 0;
-                                    viewbox-width: 280;
-                                    viewbox-height: 280;
-                                    commands: "M 140 48 A 92 92 0 1 1 139.9 48 Z";
-                                    stroke: Theme.surface-recessed;
-                                    stroke-width: 34px;
-                                }
-
-                                for w in root.sunburst-wedges: Path {
-                                    width: 100%;
-                                    height: 100%;
-                                    viewbox-x: 0;
-                                    viewbox-y: 0;
-                                    viewbox-width: 280;
-                                    viewbox-height: 280;
-                                    commands: w.path-cmd;
-                                    fill: w.color;
-                                }
-                            }
-
-                            // Center hub: animated Chrome Dino while scanning, or hovered/total readout
-                            VerticalLayout {
-                                width: 92px;
-                                x: (parent.width - self.width) / 2;
-                                alignment: center;
-                                spacing: 2px;
-
-                                if root.space-scanning: Rectangle {
-                                    width: 64px;
-                                    height: 30px;
-                                    x: (parent.width - self.width) / 2;
-                                    clip: true;
-
-                                    // Mini scrolling disk pellets entering Dino's mouth
-                                    Rectangle {
-                                        x: 26px + (1.0 - sb-canvas.dino-phase) * 34px;
-                                        y: 12px;
-                                        width: 5px;
-                                        height: 5px;
-                                        border-radius: 2.5px;
-                                        background: Theme.good;
-                                        opacity: sb-canvas.dino-phase > 0.85 ? (1.0 - sb-canvas.dino-phase) * 6.0 : 1.0;
-                                    }
-                                    Rectangle {
-                                        x: 26px + (1.0 - mod(sb-canvas.dino-phase + 0.5, 1.0)) * 34px;
-                                        y: 12px;
-                                        width: 5px;
-                                        height: 5px;
-                                        border-radius: 2.5px;
-                                        background: Theme.good.with-alpha(0.65);
-                                        opacity: mod(sb-canvas.dino-phase + 0.5, 1.0) > 0.85 ? (1.0 - mod(sb-canvas.dino-phase + 0.5, 1.0)) * 6.0 : 0.8;
-                                    }
-
-                                    // Center Chrome Dino silhouette
-                                    Path {
-                                        x: 2px;
-                                        y: (4.0 - sb-canvas.dino-bob) * 1px;
-                                        width: 24px;
-                                        height: 24px;
-                                        viewbox-x: 0;
-                                        viewbox-y: 0;
-                                        viewbox-width: 24;
-                                        viewbox-height: 24;
-                                        fill: Theme.good;
-                                        commands: "M 11 2 L 21 2 L 21 4 L 22 4 L 22 9 L 17 9 L 17 11 L 20 11 L 20 12 L 15 12 L 15 14 L 18 14 L 18 16 L 17 16 L 17 15 L 15 15 L 15 18 L 13 18 L 13 20 L 12 20 L 12 22 L 14 22 L 14 23 L 10 23 L 10 19 L 8 19 L 8 22 L 10 22 L 10 23 L 6 23 L 6 18 L 4 18 L 4 16 L 2 16 L 2 11 L 4 11 L 4 13 L 6 13 L 6 12 L 8 12 L 8 10 L 10 10 L 10 4 L 11 4 Z";
-                                    }
-                                    Rectangle {
-                                        x: 15px;
-                                        y: (8.0 - sb-canvas.dino-bob) * 1px;
-                                        width: 2px;
-                                        height: 2px;
-                                        background: Theme.card;
-                                    }
-                                }
-
+                            HorizontalLayout {
+                                alignment: space-between;
                                 Text {
-                                    text: root.sunburst-center-size;
-                                    font-size: root.space-scanning ? 12px : 14px;
+                                    text: root.space-scanning ? "Live Sunburst" : "Disk Sunburst";
+                                    font-size: 13px;
                                     font-weight: 600;
                                     color: Theme.text;
-                                    horizontal-alignment: center;
-                                    overflow: elide;
+                                    vertical-alignment: center;
                                 }
-                                Text {
-                                    text: root.sunburst-center-title;
-                                    font-size: 9.5px;
-                                    font-weight: 500;
-                                    color: Theme.text-muted;
-                                    horizontal-alignment: center;
-                                    overflow: elide;
-                                }
-                                if !root.space-scanning && root.sunburst-center-pct != "": Text {
-                                    text: root.sunburst-center-pct;
-                                    font-size: 10px;
+                                if root.space-scanning: Text {
+                                    text: "Building…";
+                                    font-size: 10.5px;
                                     font-weight: 600;
                                     color: Theme.good;
-                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
                                 }
                             }
 
-                            sb-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                moved => {
-                                    root.sunburst-hover(
-                                        clamp(self.mouse-x / max(self.width, 1px), 0.0, 1.0),
-                                        clamp(self.mouse-y / max(self.height, 1px), 0.0, 1.0)
-                                    );
+                            // Interactive multi-ring Sunburst canvas with smooth zoom-fade transition
+                            sb-canvas := Rectangle {
+                                width: min(root.space-side-w - 36px, root.sunburst-h - 110px);
+                                height: self.width;
+                                x: (parent.width - self.width) / 2;
+
+                                property <float> dino-phase: mod(animation-tick() / 1ms, 850.0) / 850.0;
+                                property <float> dino-bob: abs(sin(dino-phase * 360deg)) * 3.0;
+
+                                Rectangle {
+                                    width: parent.width * (0.86 + 0.14 * root.sunburst-reveal);
+                                    height: parent.height * (0.86 + 0.14 * root.sunburst-reveal);
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    opacity: 0.3 + 0.7 * root.sunburst-reveal;
+
+                                    Path {
+                                        width: 100%;
+                                        height: 100%;
+                                        viewbox-x: 0;
+                                        viewbox-y: 0;
+                                        viewbox-width: 280;
+                                        viewbox-height: 280;
+                                        commands: "M 140 48 A 92 92 0 1 1 139.9 48 Z";
+                                        stroke: Theme.surface-recessed;
+                                        stroke-width: 34px;
+                                    }
+
+                                    for w in root.sunburst-wedges: Path {
+                                        width: 100%;
+                                        height: 100%;
+                                        viewbox-x: 0;
+                                        viewbox-y: 0;
+                                        viewbox-width: 280;
+                                        viewbox-height: 280;
+                                        commands: w.path-cmd;
+                                        fill: w.color;
+                                    }
                                 }
-                                clicked => {
-                                    root.sunburst-click(
-                                        clamp(self.mouse-x / max(self.width, 1px), 0.0, 1.0),
-                                        clamp(self.mouse-y / max(self.height, 1px), 0.0, 1.0)
-                                    );
+
+                                VerticalLayout {
+                                    width: 88px;
+                                    x: (parent.width - self.width) / 2;
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    if root.space-scanning: Rectangle {
+                                        width: 60px;
+                                        height: 28px;
+                                        x: (parent.width - self.width) / 2;
+                                        clip: true;
+
+                                        Rectangle {
+                                            x: 24px + (1.0 - sb-canvas.dino-phase) * 32px;
+                                            y: 11px;
+                                            width: 5px;
+                                            height: 5px;
+                                            border-radius: 2.5px;
+                                            background: Theme.good;
+                                            opacity: sb-canvas.dino-phase > 0.85 ? (1.0 - sb-canvas.dino-phase) * 6.0 : 1.0;
+                                        }
+                                        Rectangle {
+                                            x: 24px + (1.0 - mod(sb-canvas.dino-phase + 0.5, 1.0)) * 32px;
+                                            y: 11px;
+                                            width: 5px;
+                                            height: 5px;
+                                            border-radius: 2.5px;
+                                            background: Theme.good.with-alpha(0.65);
+                                            opacity: mod(sb-canvas.dino-phase + 0.5, 1.0) > 0.85 ? (1.0 - mod(sb-canvas.dino-phase + 0.5, 1.0)) * 6.0 : 0.8;
+                                        }
+
+                                        Path {
+                                            x: 2px;
+                                            y: (3.0 - sb-canvas.dino-bob) * 1px;
+                                            width: 22px;
+                                            height: 22px;
+                                            viewbox-x: 0;
+                                            viewbox-y: 0;
+                                            viewbox-width: 24;
+                                            viewbox-height: 24;
+                                            fill: Theme.good;
+                                            commands: "M 11 2 L 21 2 L 21 4 L 22 4 L 22 9 L 17 9 L 17 11 L 20 11 L 20 12 L 15 12 L 15 14 L 18 14 L 18 16 L 17 16 L 17 15 L 15 15 L 15 18 L 13 18 L 13 20 L 12 20 L 12 22 L 14 22 L 14 23 L 10 23 L 10 19 L 8 19 L 8 22 L 10 22 L 10 23 L 6 23 L 6 18 L 4 18 L 4 16 L 2 16 L 2 11 L 4 11 L 4 13 L 6 13 L 6 12 L 8 12 L 8 10 L 10 10 L 10 4 L 11 4 Z";
+                                        }
+                                        Rectangle {
+                                            x: 14px;
+                                            y: (7.0 - sb-canvas.dino-bob) * 1px;
+                                            width: 2px;
+                                            height: 2px;
+                                            background: Theme.card;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: root.sunburst-center-size;
+                                        font-size: root.space-scanning ? 11.5px : 13.5px;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                        horizontal-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: root.sunburst-center-title;
+                                        font-size: 9.5px;
+                                        font-weight: 500;
+                                        color: Theme.text-muted;
+                                        horizontal-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    if !root.space-scanning && root.sunburst-center-pct != "": Text {
+                                        text: root.sunburst-center-pct;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        color: Theme.good;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+
+                                sb-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    moved => {
+                                        root.sunburst-hover(
+                                            clamp(self.mouse-x / max(self.width, 1px), 0.0, 1.0),
+                                            clamp(self.mouse-y / max(self.height, 1px), 0.0, 1.0)
+                                        );
+                                    }
+                                    clicked => {
+                                        root.sunburst-click(
+                                            clamp(self.mouse-x / max(self.width, 1px), 0.0, 1.0),
+                                            clamp(self.mouse-y / max(self.height, 1px), 0.0, 1.0)
+                                        );
+                                    }
+                                }
+                            }
+
+                            // Compact scrollable legend
+                            ScrollView {
+                                vertical-stretch: 1;
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    alignment: start;
+                                    for s in root.space-slices: HorizontalLayout {
+                                        spacing: 7px;
+                                        Rectangle {
+                                            width: 8px;
+                                            height: 8px;
+                                            y: (parent.height - self.height) / 2;
+                                            border-radius: 4px;
+                                            background: s.color;
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: s.name;
+                                            font-size: 10.5px;
+                                            color: Theme.text-muted;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: s.size-label + " · " + s.pct-label;
+                                            font-size: 10px;
+                                            font-weight: 600;
+                                            color: Theme.text;
+                                            vertical-alignment: center;
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
 
-                        // Compact Top-6 legend below Sunburst
-                        ScrollView {
-                            vertical-stretch: 1;
-                            VerticalLayout {
-                                spacing: 5px;
-                                alignment: start;
-                                for s in root.space-slices: HorizontalLayout {
-                                    spacing: 7px;
-                                    Rectangle {
-                                        width: 8px;
-                                        height: 8px;
-                                        y: (parent.height - self.height) / 2;
-                                        border-radius: 4px;
-                                        background: s.color;
-                                    }
+                    // Draggable Horizontal Splitter (resizes Sunburst vs Review Queue height)
+                    if root.space-scanning || root.sunburst-wedges.length > 0: Rectangle {
+                        height: 8px;
+                        background: transparent;
+
+                        Rectangle {
+                            width: 44px;
+                            height: 3px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 2px;
+                            background: hsplit.pressed || hsplit.has-hover ? Theme.primary : Theme.border-strong;
+                        }
+
+                        hsplit := TouchArea {
+                            mouse-cursor: row-resize;
+                            moved => {
+                                if self.pressed {
+                                    root.sunburst-h = clamp(root.sunburst-h + (self.mouse-y - self.pressed-y), 200px, 520px);
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom: Review & Delete Queue Panel (drop target)
+                    Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: Theme.radius-card;
+                        background: root.dragging && root.drag-x <= root.space-side-w + 30px ? Theme.good-soft : Theme.card;
+                        border-width: root.dragging ? 2px : Theme.border-w;
+                        border-color: root.dragging ? Theme.good : Theme.border;
+                        drop-shadow-offset-x: Theme.shadow-x;
+                        drop-shadow-offset-y: Theme.shadow-y;
+                        drop-shadow-blur: Theme.shadow-blur;
+                        drop-shadow-color: Theme.shadow-color;
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 8px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                HorizontalLayout {
+                                    spacing: 8px;
                                     Text {
-                                        horizontal-stretch: 1;
-                                        text: s.name;
-                                        font-size: 11px;
-                                        color: Theme.text-muted;
-                                        overflow: elide;
-                                        vertical-alignment: center;
-                                    }
-                                    Text {
-                                        text: s.size-label + " · " + s.pct-label;
-                                        font-size: 10.5px;
+                                        text: "Review Queue";
+                                        font-size: 13px;
                                         font-weight: 600;
                                         color: Theme.text;
                                         vertical-alignment: center;
+                                    }
+                                    Rectangle {
+                                        height: 18px;
+                                        min-width: 20px;
+                                        border-radius: Theme.radius-sm;
+                                        background: Theme.surface-recessed;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding-left: 6px; padding-right: 6px;
+                                            Text {
+                                                text: root.staged-items.length;
+                                                font-size: 10.5px;
+                                                font-weight: 600;
+                                                color: Theme.text-muted;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.staged-items.length > 0: PillButton {
+                                    height: 24px;
+                                    label: "Clear";
+                                    clicked => { root.clear-staged(); }
+                                }
+                            }
+
+                            if root.staged-items.length == 0: Rectangle {
+                                vertical-stretch: 1;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.surface-recessed;
+                                border-width: 1px;
+                                border-color: root.dragging ? Theme.good : Theme.border;
+                                VerticalLayout {
+                                    padding: 14px;
+                                    alignment: center;
+                                    spacing: 6px;
+                                    Text {
+                                        text: root.dragging ? "Drop here to stage" : "Drop files or folders here";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: root.dragging ? Theme.good : Theme.text-muted;
+                                        horizontal-alignment: center;
+                                    }
+                                    Text {
+                                        text: "Drag any row left to this panel or click + Stage to review before deleting.";
+                                        font-size: 10.5px;
+                                        color: Theme.text-dim;
+                                        horizontal-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            if root.staged-items.length > 0: ScrollView {
+                                vertical-stretch: 1;
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    for s in root.staged-items: Rectangle {
+                                        height: 44px;
+                                        border-radius: Theme.radius-sm;
+                                        background: Theme.surface-recessed;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 8px;
+                                            spacing: 8px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: (s.is-dir ? "[DIR] " : "") + s.name;
+                                                    font-size: 11.5px;
+                                                    font-weight: 600;
+                                                    color: Theme.text;
+                                                    overflow: elide;
+                                                }
+                                                Text {
+                                                    text: s.size-label;
+                                                    font-size: 10.5px;
+                                                    color: Theme.text-dim;
+                                                }
+                                            }
+                                            PillButton {
+                                                height: 24px;
+                                                y: (parent.height - self.height) / 2;
+                                                label: "×";
+                                                clicked => { root.unstage-item(s.path); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.staged-items.length > 0: VerticalLayout {
+                                spacing: 8px;
+                                Rectangle { height: 1px; background: Theme.border; }
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text { text: "Reclaimable"; font-size: 11.5px; color: Theme.text-muted; }
+                                    Text { text: root.staged-total; font-size: 12.5px; font-weight: 600; color: Theme.good; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    PillButton {
+                                        horizontal-stretch: 1;
+                                        label: "Trash All";
+                                        primary: true;
+                                        clicked => { root.request-delete-staged(false); }
+                                    }
+                                    PillButton {
+                                        horizontal-stretch: 1;
+                                        label: "Perma Delete";
+                                        danger: true;
+                                        clicked => { root.request-delete-staged(true); }
                                     }
                                 }
                             }
@@ -1956,7 +2138,31 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                // Folder / File list with proportional bars + Drag-to-Stage + Copy + Delete
+                // Draggable Vertical Splitter (resizes left Sunburst + Review Queue sidebar)
+                Rectangle {
+                    width: 8px;
+                    background: transparent;
+
+                    Rectangle {
+                        width: 3px;
+                        height: 44px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 2px;
+                        background: vsplit.pressed || vsplit.has-hover ? Theme.primary : Theme.border-strong;
+                    }
+
+                    vsplit := TouchArea {
+                        mouse-cursor: col-resize;
+                        moved => {
+                            if self.pressed {
+                                root.space-side-w = clamp(root.space-side-w + (self.mouse-x - self.pressed-x), 240px, 540px);
+                            }
+                        }
+                    }
+                }
+
+                // Right: Folder / File list with left-aligned proportional bars + Drag-to-Stage + Copy + Delete
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: Theme.radius-card;
@@ -2003,7 +2209,7 @@ export component AppWindow inherits Window {
 
                             for e in root.space-entries: Rectangle {
                                 height: 40px;
-                                border-radius: 6px;
+                                border-radius: Theme.radius-sm;
                                 background: eta.has-hover ? Theme.card-hover : transparent;
 
                                 eta := TouchArea {
@@ -2019,7 +2225,7 @@ export component AppWindow inherits Window {
                                     }
                                     pointer-event(ev) => {
                                         if ev.kind == PointerEventKind.up && root.dragging {
-                                            if root.drag-x >= root.width - 320px {
+                                            if root.drag-x <= root.space-side-w + 30px {
                                                 root.stage-item(root.drag-path);
                                             }
                                             root.dragging = false;
@@ -2047,7 +2253,7 @@ export component AppWindow inherits Window {
                                         overflow: elide;
                                     }
 
-                                    // Usage bar
+                                    // Left-aligned proportional usage bar
                                     Rectangle {
                                         horizontal-stretch: 1;
                                         height: 8px;
@@ -2055,6 +2261,7 @@ export component AppWindow inherits Window {
                                         border-radius: 4px;
                                         background: Theme.surface-recessed;
                                         Rectangle {
+                                            x: 0px;
                                             width: parent.width * e.share-pct;
                                             height: 100%;
                                             border-radius: 4px;
@@ -2092,152 +2299,6 @@ export component AppWindow inherits Window {
                                         label: "Delete";
                                         clicked => { root.request-delete-single(e.path); }
                                     }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Right-hand Review & Delete Queue Panel (drop target)
-                Rectangle {
-                    width: 296px;
-                    border-radius: Theme.radius-card;
-                    background: root.dragging && root.drag-x >= root.width - 320px ? Theme.good-soft : Theme.card;
-                    border-width: root.dragging ? 2px : 1px;
-                    border-color: root.dragging ? Theme.good : Theme.border;
-
-                    VerticalLayout {
-                        padding: 14px;
-                        spacing: 10px;
-
-                        HorizontalLayout {
-                            alignment: space-between;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Text {
-                                    text: "Review Queue";
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                    color: Theme.text;
-                                    vertical-alignment: center;
-                                }
-                                Rectangle {
-                                    height: 18px;
-                                    min-width: 20px;
-                                    border-radius: 5px;
-                                    background: Theme.surface-recessed;
-                                    border-width: 1px;
-                                    border-color: Theme.border;
-                                    HorizontalLayout {
-                                        padding-left: 6px; padding-right: 6px;
-                                        Text {
-                                            text: root.staged-items.length;
-                                            font-size: 10.5px;
-                                            font-weight: 600;
-                                            color: Theme.text-muted;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
-                            }
-                            if root.staged-items.length > 0: PillButton {
-                                height: 24px;
-                                label: "Clear";
-                                clicked => { root.clear-staged(); }
-                            }
-                        }
-
-                        if root.staged-items.length == 0: Rectangle {
-                            vertical-stretch: 1;
-                            border-radius: 8px;
-                            background: Theme.surface-recessed;
-                            border-width: 1px;
-                            border-color: root.dragging ? Theme.good : Theme.border;
-                            VerticalLayout {
-                                padding: 18px;
-                                alignment: center;
-                                spacing: 6px;
-                                Text {
-                                    text: root.dragging ? "Drop here to stage" : "Drop files or folders here";
-                                    font-size: 12.5px;
-                                    font-weight: 600;
-                                    color: root.dragging ? Theme.good : Theme.text-muted;
-                                    horizontal-alignment: center;
-                                }
-                                Text {
-                                    text: "Drag any row to this panel or click + Stage to review before deleting.";
-                                    font-size: 11px;
-                                    color: Theme.text-dim;
-                                    horizontal-alignment: center;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-
-                        if root.staged-items.length > 0: ScrollView {
-                            vertical-stretch: 1;
-                            VerticalLayout {
-                                spacing: 6px;
-                                alignment: start;
-                                for s in root.staged-items: Rectangle {
-                                    height: 44px;
-                                    border-radius: 6px;
-                                    background: Theme.surface-recessed;
-                                    border-width: 1px;
-                                    border-color: Theme.border;
-                                    HorizontalLayout {
-                                        padding-left: 10px;
-                                        padding-right: 8px;
-                                        spacing: 8px;
-                                        VerticalLayout {
-                                            horizontal-stretch: 1;
-                                            alignment: center;
-                                            spacing: 2px;
-                                            Text {
-                                                text: (s.is-dir ? "[DIR] " : "") + s.name;
-                                                font-size: 11.5px;
-                                                font-weight: 600;
-                                                color: Theme.text;
-                                                overflow: elide;
-                                            }
-                                            Text {
-                                                text: s.size-label;
-                                                font-size: 10.5px;
-                                                color: Theme.text-dim;
-                                            }
-                                        }
-                                        PillButton {
-                                            height: 24px;
-                                            y: (parent.height - self.height) / 2;
-                                            label: "×";
-                                            clicked => { root.unstage-item(s.path); }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if root.staged-items.length > 0: VerticalLayout {
-                            spacing: 8px;
-                            Rectangle { height: 1px; background: Theme.border; }
-                            HorizontalLayout {
-                                alignment: space-between;
-                                Text { text: "Reclaimable"; font-size: 11.5px; color: Theme.text-muted; }
-                                Text { text: root.staged-total; font-size: 12.5px; font-weight: 600; color: Theme.good; }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                PillButton {
-                                    horizontal-stretch: 1;
-                                    label: "Trash All";
-                                    primary: true;
-                                    clicked => { root.request-delete-staged(false); }
-                                }
-                                PillButton {
-                                    horizontal-stretch: 1;
-                                    label: "Perma Delete";
-                                    danger: true;
-                                    clicked => { root.request-delete-staged(true); }
                                 }
                             }
                         }
