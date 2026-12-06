@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod fonts;
 mod smart;
 mod space;
 mod themes;
@@ -288,6 +289,37 @@ fn apply_theme(ui: &AppWindow, theme_idx: usize, is_dark: bool) {
     t.set_warn_soft(themes::rgba(p.warn, if is_dark { 36 } else { 28 }));
     t.set_crit(themes::rgb(p.crit));
     t.set_crit_soft(themes::rgba(p.crit, if is_dark { 36 } else { 28 }));
+
+    // On-demand font loading with instant Montserrat fallback + disk caching
+    let want_font = def.font_sans;
+    if want_font == "Montserrat" || fonts::is_loaded(want_font) {
+        t.set_font_family(want_font.into());
+    } else {
+        let cached = fonts::load_cached_blobs(want_font);
+        if !cached.is_empty() && fonts::register_blobs_on_ui_thread(want_font, cached) {
+            t.set_font_family(want_font.into());
+        } else {
+            // Instant fallback to embedded Montserrat while fetching in background
+            t.set_font_family("Montserrat".into());
+            let ui_weak = ui.as_weak();
+            let fam = want_font.to_string();
+            let theme_name = def.name.to_string();
+            std::thread::spawn(move || {
+                if let Ok(blobs) = fonts::download_and_cache(&fam) {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui_weak.upgrade() {
+                            if fonts::register_blobs_on_ui_thread(&fam, blobs) {
+                                let t = ui.global::<Theme>();
+                                if t.get_theme_name().as_str() == theme_name {
+                                    t.set_font_family(fam.into());
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        }
+    }
 
     let opts: Vec<ThemeOption> = themes::TWEAKCN_THEMES
         .iter()

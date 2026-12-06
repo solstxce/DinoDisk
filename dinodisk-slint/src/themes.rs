@@ -9,6 +9,7 @@ pub use crate::tweakcn_presets::TWEAKCN_THEMES;
 pub struct ThemeDef {
     pub id: &'static str,
     pub name: &'static str,
+    pub font_sans: &'static str,
     pub swatches: [(u8, u8, u8); 3],
     pub dark: Palette,
     pub light: Palette,
