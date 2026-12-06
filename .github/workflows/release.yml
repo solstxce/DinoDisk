@@ -199,12 +199,18 @@ jobs:
             tar -czf "$APP_DIR/DinoDisk_${VERSION}_${{ matrix.arch_label }}.app.tar.gz" -C "$APP_DIR" DinoDisk.app
           fi
 
-      - name: Package Windows portable .zip
+      - name: Build custom native Windows Setup & portable .zip
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
           $rel = "src-tauri/target/${{ matrix.target }}/release"
+          $arch = if ("${{ matrix.arch_label }}" -eq "windows-arm64") { "arm64" } else { "x64" }
+
+          # 1. Custom native Win32 zstd setup executable (replaces NSIS)
+          powershell -ExecutionPolicy Bypass -File scripts/pack-setup.ps1 -Target "${{ matrix.target }}" -ArchLabel $arch
+
+          # 2. Portable .zip (used by in-place auto-updater)
           $zipDir = "$rel/bundle/portable"
           New-Item -ItemType Directory -Force -Path $zipDir | Out-Null
           $stage = "$zipDir/DinoDisk_${version}_${{ matrix.arch_label }}"
@@ -220,7 +226,7 @@ jobs:
         with:
           fail_on_unmatched_files: false
           files: |
-            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/custom-setup/*.exe
             src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
             src-tauri/target/${{ matrix.target }}/release/bundle/portable/*.zip
             src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
@@ -237,7 +243,7 @@ jobs:
         with:
           name: dinodisk-${{ matrix.arch_label }}
           path: |
-            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            src-tauri/target/${{ matrix.target }}/release/bundle/custom-setup/*.exe
             src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
             src-tauri/target/${{ matrix.target }}/release/bundle/portable/*.zip
             src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg

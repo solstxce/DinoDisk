@@ -16,6 +16,7 @@ src-tauri/gen/schemas
 keystore/
 src-tauri/gen/android/keystore.properties
 src-tauri/gen/android/app/src/main/assets/
+setup-win/target
 
 # Editor directories and files
 .vscode/*

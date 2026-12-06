@@ -358,7 +358,7 @@ export function SettingsDrawer({
                 <span>App Updates</span>
               </div>
               <span className="font-mono text-[11px] text-muted-foreground">
-                v{updateInfo?.currentVersion || "0.0.9"}
+                v{updateInfo?.currentVersion || "0.0.10"}
               </span>
             </div>
 
@@ -495,7 +495,7 @@ export function SettingsDrawer({
         {/* Footer Info inside Settings */}
         <div className="border-t border-border/80 px-4 py-3 text-[11px] text-muted-foreground sm:px-5">
           <div className="flex items-center justify-between gap-2">
-            <span className="shrink-0">DinoDisk v{updateInfo?.currentVersion || "0.0.9"}</span>
+            <span className="shrink-0">DinoDisk v{updateInfo?.currentVersion || "0.0.10"}</span>
             <span className="truncate font-mono">{version || "smartctl"}</span>
           </div>
         </div>
