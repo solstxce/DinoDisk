@@ -127,20 +127,46 @@ fn friendly_volume_name(raw_name: &str, mount: &str) -> String {
 
 #[cfg(target_os = "android")]
 pub fn list_volumes() -> Vec<VolumeInfo> {
-    let disks = Disks::new_with_refreshed_list();
     let mut internal: Option<VolumeInfo> = None;
     let mut externals: Vec<VolumeInfo> = Vec::new();
     let mut seen_mounts = std::collections::HashSet::new();
 
+    // 1. Primary source: Android StorageManager + getExternalFilesDirs (matches Android File Manager)
+    for (name, path, removable, total, used) in crate::android_storage::list_android_volumes() {
+        if !removable || path == "/storage/emulated/0" || path == "/data" {
+            if internal.is_none() {
+                internal = Some(VolumeInfo {
+                    name: "Internal Storage".into(),
+                    mount: "/storage/emulated/0".into(),
+                    device: "internal".into(),
+                    fs: "Internal".into(),
+                    total_bytes: total,
+                    used_bytes: used,
+                });
+                seen_mounts.insert("/storage/emulated/0".to_string());
+            }
+        } else if seen_mounts.insert(path.clone()) {
+            externals.push(VolumeInfo {
+                name,
+                mount: path.clone(),
+                device: path,
+                fs: "USB / External".into(),
+                total_bytes: total,
+                used_bytes: used,
+            });
+        }
+    }
+
+    // 2. Secondary source: sysinfo::Disks (also maps /mnt/media_rw/<UUID> -> /storage/<UUID>)
+    let disks = Disks::new_with_refreshed_list();
     for d in disks.list().iter().filter(|d| d.total_space() > 0) {
         let total = d.total_space();
         let used = total.saturating_sub(d.available_space());
-        let mount = d.mount_point().to_string_lossy().to_string();
+        let raw_mount = d.mount_point().to_string_lossy().to_string();
         let raw_name = d.name().to_string_lossy().trim().to_string();
         let fs_raw = d.file_system().to_string_lossy().to_string();
 
-        // Map /data or /storage/emulated -> single scannable Internal Storage (/storage/emulated/0)
-        if mount == "/storage/emulated" || mount == "/storage/emulated/0" || mount == "/data" {
+        if raw_mount == "/storage/emulated" || raw_mount == "/storage/emulated/0" || raw_mount == "/data" {
             let prefer_fs = if fs_raw.eq_ignore_ascii_case("fuse") {
                 internal.as_ref().map(|v| v.fs.clone()).unwrap_or_else(|| "Internal".into())
             } else {
@@ -154,23 +180,41 @@ pub fn list_volumes() -> Vec<VolumeInfo> {
                 total_bytes: total,
                 used_bytes: used,
             });
+            seen_mounts.insert("/storage/emulated/0".to_string());
             continue;
         }
 
-        // Include removable External SD / USB OTG volumes (/storage/<UUID>)
-        if mount.starts_with("/storage/")
-            && !mount.starts_with("/storage/emulated")
-            && !mount.starts_with("/storage/self")
-            && seen_mounts.insert(mount.clone())
+        let mapped_mount = if let Some(uuid) = raw_mount.strip_prefix("/mnt/media_rw/") {
+            let uuid_root = uuid.split('/').next().unwrap_or(uuid);
+            let candidate = format!("/storage/{uuid_root}");
+            if Path::new(&candidate).exists() {
+                candidate
+            } else {
+                raw_mount.clone()
+            }
+        } else {
+            raw_mount.clone()
+        };
+
+        if (mapped_mount.starts_with("/storage/")
+            && !mapped_mount.starts_with("/storage/emulated")
+            && !mapped_mount.starts_with("/storage/self"))
+            || mapped_mount.starts_with("/mnt/media_rw/")
         {
-            externals.push(VolumeInfo {
-                name: friendly_volume_name(&raw_name, &mount),
-                mount,
-                device: raw_name,
-                fs: fs_raw,
-                total_bytes: total,
-                used_bytes: used,
-            });
+            if seen_mounts.insert(mapped_mount.clone()) {
+                externals.push(VolumeInfo {
+                    name: friendly_volume_name(&raw_name, &mapped_mount),
+                    mount: mapped_mount,
+                    device: raw_name,
+                    fs: if fs_raw.is_empty() || fs_raw.eq_ignore_ascii_case("fuse") {
+                        "USB / External".into()
+                    } else {
+                        fs_raw
+                    },
+                    total_bytes: total,
+                    used_bytes: used,
+                });
+            }
         }
     }
 
@@ -256,36 +300,30 @@ pub fn list_volumes_for_disk(disk_device: Option<&str>, disk_protocol: Option<&s
 
     #[cfg(target_os = "android")]
     {
-        let proto_usb = disk_protocol
-            .map(|p| p.to_ascii_uppercase().contains("USB"))
-            .unwrap_or(false);
-        let is_external = proto_usb
-            || dev.starts_with("/dev/bus/usb")
-            || (dev.starts_with("/storage/")
-                && !dev.starts_with("/storage/emulated")
-                && !dev.starts_with("/storage/self"));
+        let _ = disk_protocol;
+        let is_internal = dev == "internal"
+            || dev == "/data"
+            || dev == "/storage/emulated/0"
+            || dev == "/storage/emulated"
+            || dev.starts_with("/dev/block/sda")
+            || dev.starts_with("/dev/block/mmcblk")
+            || dev.starts_with("/dev/block/dm-");
 
-        if is_external {
+        if !is_internal {
             return all
                 .into_iter()
                 .filter(|v| {
                     if dev.starts_with("/storage/") {
                         v.mount == dev || v.mount.starts_with(&format!("{dev}/"))
                     } else {
-                        v.mount.starts_with("/storage/")
-                            && !v.mount.starts_with("/storage/emulated")
-                            && !v.mount.starts_with("/storage/self")
+                        v.mount != "/storage/emulated/0" && v.mount != "/data"
                     }
                 })
                 .collect();
         } else {
             return all
                 .into_iter()
-                .filter(|v| {
-                    !(v.mount.starts_with("/storage/")
-                        && !v.mount.starts_with("/storage/emulated")
-                        && !v.mount.starts_with("/storage/self"))
-                })
+                .filter(|v| v.mount == "/storage/emulated/0" || v.mount == "/data")
                 .collect();
         }
     }

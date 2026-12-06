@@ -368,7 +368,11 @@ component DriveCard inherits Rectangle {
     border-radius: Theme.radius-card;
     background: selected ? Theme.card-selected : (ta.has-hover ? Theme.card-hover : Theme.card);
     border-width: Theme.border-w;
-    border-color: selected ? Theme.primary : Theme.border;
+    border-color: selected
+        ? (drive.status == "critical" ? Theme.crit
+            : drive.status == "warning" ? Theme.warn
+            : Theme.border-strong)
+        : Theme.border;
     drop-shadow-offset-x: Theme.shadow-x;
     drop-shadow-offset-y: Theme.shadow-y;
     drop-shadow-blur: Theme.shadow-blur;
@@ -466,7 +470,8 @@ component DriveCard inherits Rectangle {
                 commands: drive.spark-area;
                 fill: drive.temp-level == 3 ? Theme.crit.with-alpha(0.14)
                     : drive.temp-level == 2 ? Theme.warn.with-alpha(0.14)
-                    : Theme.good.with-alpha(0.14);
+                    : drive.temp-level == 1 ? Theme.good.with-alpha(0.14)
+                    : Theme.text-dim.with-alpha(0.10);
             }
             if drive.spark-line != "": Path {
                 width: 100%;
@@ -478,7 +483,8 @@ component DriveCard inherits Rectangle {
                 commands: drive.spark-line;
                 stroke: drive.temp-level == 3 ? Theme.crit
                     : drive.temp-level == 2 ? Theme.warn
-                    : Theme.good;
+                    : drive.temp-level == 1 ? Theme.good
+                    : Theme.text-dim;
                 stroke-width: 1.5px;
             }
         }

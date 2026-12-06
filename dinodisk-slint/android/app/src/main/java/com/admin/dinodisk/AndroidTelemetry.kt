@@ -87,6 +87,102 @@ object AndroidTelemetry {
   }
 
   @JvmStatic
+  fun listVolumesJson(context: Context): String {
+    val volumes = JSONArray()
+    val seenPaths = HashSet<String>()
+
+    // 1. Internal Storage (/storage/emulated/0 backed by /data StatFs)
+    try {
+      val dataDir = Environment.getDataDirectory()
+      val stat = StatFs(dataDir.path)
+      val total = stat.totalBytes
+      val free = stat.freeBytes
+      val used = (total - free).coerceAtLeast(0L)
+      val internalPath = "/storage/emulated/0"
+      seenPaths.add(internalPath)
+      seenPaths.add(dataDir.path)
+      volumes.put(JSONObject().apply {
+        put("id", "internal")
+        put("name", "Internal Storage")
+        put("path", internalPath)
+        put("removable", false)
+        put("totalBytes", total)
+        put("usedBytes", used)
+        put("availBytes", stat.availableBytes)
+      })
+    } catch (_: Throwable) {
+    }
+
+    // 2. External SD / USB OTG via StorageManager (API 30+ directory, API 24-29 uuid fallback)
+    try {
+      val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+      if (sm != null) {
+        for (vol in sm.storageVolumes) {
+          if (vol.isPrimary) continue
+          val dir = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            vol.directory
+          } else {
+            vol.uuid?.let { java.io.File("/storage/$it") }
+          } ?: continue
+          if (!dir.exists() || !seenPaths.add(dir.path)) continue
+          try {
+            val stat = StatFs(dir.path)
+            val total = stat.totalBytes
+            if (total <= 0L) continue
+            val used = (total - stat.freeBytes).coerceAtLeast(0L)
+            volumes.put(JSONObject().apply {
+              put("id", vol.uuid ?: dir.name)
+              put("name", vol.getDescription(context) ?: "External Storage")
+              put("path", dir.path)
+              put("removable", true)
+              put("totalBytes", total)
+              put("usedBytes", used)
+              put("availBytes", stat.availableBytes)
+            })
+          } catch (_: Throwable) {
+          }
+        }
+      }
+    } catch (_: Throwable) {
+    }
+
+    // 3. Fallback via getExternalFilesDirs(null) (catches USB OTG on MIUI/HyperOS)
+    try {
+      val dirs = context.getExternalFilesDirs(null)
+      if (dirs != null) {
+        for (f in dirs) {
+          if (f == null) continue
+          val p = f.absolutePath
+          val idx = p.indexOf("/Android/data/")
+          if (idx <= 0) continue
+          val rootPath = p.substring(0, idx)
+          if (rootPath.startsWith("/storage/emulated") || !seenPaths.add(rootPath)) continue
+          try {
+            val stat = StatFs(rootPath)
+            val total = stat.totalBytes
+            if (total <= 0L) continue
+            val used = (total - stat.freeBytes).coerceAtLeast(0L)
+            val label = rootPath.substringAfterLast('/')
+            volumes.put(JSONObject().apply {
+              put("id", label)
+              put("name", "External Drive ($label)")
+              put("path", rootPath)
+              put("removable", true)
+              put("totalBytes", total)
+              put("usedBytes", used)
+              put("availBytes", stat.availableBytes)
+            })
+          } catch (_: Throwable) {
+          }
+        }
+      }
+    } catch (_: Throwable) {
+    }
+
+    return volumes.toString()
+  }
+
+  @JvmStatic
   fun collectJson(context: Context): String {
     val root = JSONObject()
 

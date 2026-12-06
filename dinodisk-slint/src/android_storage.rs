@@ -362,6 +362,65 @@ pub fn ensure_storage_permission() -> bool {
     result.unwrap_or(true)
 }
 
+/// Lists mounted Internal + External SD / USB OTG volumes directly via Android StorageManager
+/// and `getExternalFilesDirs(null)` so external USB drives accessible in File Manager always show up.
+pub fn list_android_volumes() -> Vec<(String, String, bool, u64, u64)> {
+    let result = (|| -> Option<Vec<AndroidVolume>> {
+        let ctx = ndk_context::android_context();
+        let vm_ptr = ctx.vm();
+        let context_ptr = ctx.context();
+        if vm_ptr.is_null() || context_ptr.is_null() {
+            return None;
+        }
+        let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.ok()?;
+        let mut env = vm.attach_current_thread().ok()?;
+        let context_obj = unsafe { JObject::from_raw(context_ptr.cast()) };
+
+        let class_loader = env
+            .call_method(&context_obj, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        let class_name = env
+            .new_string("com.admin.dinodisk.AndroidTelemetry")
+            .ok()?;
+        let loaded_cls_obj = env
+            .call_method(
+                &class_loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[JValue::Object(&class_name)],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+
+        let telemetry_cls: JClass = loaded_cls_obj.into();
+        let json_obj = env
+            .call_static_method(
+                telemetry_cls,
+                "listVolumesJson",
+                "(Landroid/content/Context;)Ljava/lang/String;",
+                &[JValue::Object(&context_obj)],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        std::mem::forget(context_obj);
+
+        let jstr = JString::from(json_obj);
+        let rust_str: String = env.get_string(&jstr).ok()?.into();
+        serde_json::from_str::<Vec<AndroidVolume>>(&rust_str).ok()
+    })();
+
+    result
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|v| v.total_bytes > 0)
+        .map(|v| (v.name, v.path, v.removable, v.total_bytes, v.used_bytes))
+        .collect()
+}
+
 /// Invokes `com.admin.dinodisk.UsbSmartReader.runSelfTest(context, deviceName, kind)` via JNI.
 pub fn run_usb_self_test(device: &str, kind: &str) -> Result<String, String> {
     let ctx = ndk_context::android_context();
