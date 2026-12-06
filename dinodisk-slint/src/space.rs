@@ -1,8 +1,10 @@
+#[cfg(not(target_os = "android"))]
 use rayon::prelude::*;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+#[cfg(not(target_os = "android"))]
 use sysinfo::Disks;
 
 static CANCEL_SCAN: AtomicBool = AtomicBool::new(false);
@@ -158,63 +160,41 @@ pub fn list_volumes() -> Vec<VolumeInfo> {
         }
     }
 
-    // 2. Secondary source: sysinfo::Disks (also maps /mnt/media_rw/<UUID> -> /storage/<UUID>)
-    let disks = Disks::new_with_refreshed_list();
-    for d in disks.list().iter().filter(|d| d.total_space() > 0) {
-        let total = d.total_space();
-        let used = total.saturating_sub(d.available_space());
-        let raw_mount = d.mount_point().to_string_lossy().to_string();
-        let raw_name = d.name().to_string_lossy().trim().to_string();
-        let fs_raw = d.file_system().to_string_lossy().to_string();
-
-        if raw_mount == "/storage/emulated" || raw_mount == "/storage/emulated/0" || raw_mount == "/data" {
-            let prefer_fs = if fs_raw.eq_ignore_ascii_case("fuse") {
-                internal.as_ref().map(|v| v.fs.clone()).unwrap_or_else(|| "Internal".into())
+    // 2. Secondary source: /proc/mounts fallback for /mnt/media_rw/<UUID> -> /storage/<UUID>
+    if let Ok(mounts) = fs::read_to_string("/proc/mounts") {
+        for line in mounts.lines() {
+            let mut parts = line.split_whitespace();
+            let dev = parts.next().unwrap_or("");
+            let raw_mount = parts.next().unwrap_or("");
+            let fs_raw = parts.next().unwrap_or("");
+            let mapped_mount = if let Some(uuid) = raw_mount.strip_prefix("/mnt/media_rw/") {
+                let uuid_root = uuid.split('/').next().unwrap_or(uuid);
+                let candidate = format!("/storage/{uuid_root}");
+                if Path::new(&candidate).exists() {
+                    candidate
+                } else {
+                    raw_mount.to_string()
+                }
             } else {
-                fs_raw
+                continue;
             };
-            internal = Some(VolumeInfo {
-                name: "Internal Storage".into(),
-                mount: "/storage/emulated/0".into(),
-                device: raw_name,
-                fs: prefer_fs,
-                total_bytes: total,
-                used_bytes: used,
-            });
-            seen_mounts.insert("/storage/emulated/0".to_string());
-            continue;
-        }
-
-        let mapped_mount = if let Some(uuid) = raw_mount.strip_prefix("/mnt/media_rw/") {
-            let uuid_root = uuid.split('/').next().unwrap_or(uuid);
-            let candidate = format!("/storage/{uuid_root}");
-            if Path::new(&candidate).exists() {
-                candidate
-            } else {
-                raw_mount.clone()
-            }
-        } else {
-            raw_mount.clone()
-        };
-
-        if (mapped_mount.starts_with("/storage/")
-            && !mapped_mount.starts_with("/storage/emulated")
-            && !mapped_mount.starts_with("/storage/self"))
-            || mapped_mount.starts_with("/mnt/media_rw/")
-        {
             if seen_mounts.insert(mapped_mount.clone()) {
-                externals.push(VolumeInfo {
-                    name: friendly_volume_name(&raw_name, &mapped_mount),
-                    mount: mapped_mount,
-                    device: raw_name,
-                    fs: if fs_raw.is_empty() || fs_raw.eq_ignore_ascii_case("fuse") {
-                        "USB / External".into()
-                    } else {
-                        fs_raw
-                    },
-                    total_bytes: total,
-                    used_bytes: used,
-                });
+                if let Some((total, avail)) = statvfs_bytes(&mapped_mount) {
+                    if total > 0 {
+                        externals.push(VolumeInfo {
+                            name: friendly_volume_name(dev, &mapped_mount),
+                            mount: mapped_mount,
+                            device: dev.to_string(),
+                            fs: if fs_raw.is_empty() || fs_raw.eq_ignore_ascii_case("fuse") {
+                                "USB / External".into()
+                            } else {
+                                fs_raw.to_string()
+                            },
+                            total_bytes: total,
+                            used_bytes: total.saturating_sub(avail),
+                        });
+                    }
+                }
             }
         }
     }
@@ -403,8 +383,11 @@ fn scan_node(
     let entries: Vec<_> = rd.filter_map(|e| e.ok()).collect();
     let leaf_bytes = AtomicU64::new(0);
     let leaf_files = AtomicU64::new(0);
-    let mut children: Vec<SpaceNode> = entries
-        .par_iter()
+    #[cfg(not(target_os = "android"))]
+    let iter = entries.par_iter();
+    #[cfg(target_os = "android")]
+    let iter = entries.iter();
+    let mut children: Vec<SpaceNode> = iter
         .filter_map(|entry| {
             if CANCEL_SCAN.load(Ordering::Relaxed) {
                 return None;
@@ -506,8 +489,11 @@ where
 
     let mut children: Vec<SpaceNode> = if let Ok(rd) = fs::read_dir(path) {
         let entries: Vec<_> = rd.filter_map(|e| e.ok()).collect();
-        entries
-            .par_iter()
+        #[cfg(not(target_os = "android"))]
+        let iter = entries.par_iter();
+        #[cfg(target_os = "android")]
+        let iter = entries.iter();
+        iter
             .filter_map(|entry| {
                 if CANCEL_SCAN.load(Ordering::Relaxed) {
                     return None;

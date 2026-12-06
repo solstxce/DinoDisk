@@ -10,6 +10,7 @@ mod themes;
 mod tray;
 mod tweakcn_presets;
 
+#[cfg(not(target_os = "android"))]
 use chrono::{DateTime, Local};
 #[cfg(not(target_os = "android"))]
 use slint::{CloseRequestResponse, TimerMode};
@@ -1313,9 +1314,7 @@ pub fn run_app() -> Result<(), slint::PlatformError> {
             let idx = ((frac.clamp(0.0, 1.0) * (s.cur_chart_samples.len() - 1) as f32).round() as usize)
                 .min(s.cur_chart_samples.len() - 1);
             let sample = &s.cur_chart_samples[idx];
-            let ts_str = DateTime::from_timestamp_millis(sample.ts_ms)
-                .map(|dt| dt.with_timezone(&Local).format("%d %b %Y, %I:%M %p").to_string())
-                .unwrap_or_else(|| "Live".into());
+            let ts_str = fmt_timestamp_ms(sample.ts_ms);
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_chart_hover_time(ts_str.into());
                 ui.set_chart_hover_temp(format!("{:.1}°C", sample.temp).into());
@@ -1862,11 +1861,40 @@ pub extern "system" fn Java_com_admin_dinodisk_MainActivity_nativeOnTrimMemory(
 }
 
 #[cfg(target_os = "android")]
+fn fmt_timestamp_ms(ts_ms: i64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let secs = (ts_ms / 1000) as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let res = unsafe { libc::localtime_r(&secs, &mut tm) };
+    if res.is_null() {
+        return "Live".into();
+    }
+    let mon = MONTHS.get(tm.tm_mon as usize).copied().unwrap_or("Jan");
+    let year = tm.tm_year + 1900;
+    let (h12, ampm) = match tm.tm_hour {
+        0 => (12, "AM"),
+        1..=11 => (tm.tm_hour, "AM"),
+        12 => (12, "PM"),
+        h => (h - 12, "PM"),
+    };
+    format!(
+        "{:02} {} {}, {:02}:{:02} {}",
+        tm.tm_mday, mon, year, h12, tm.tm_min, ampm
+    )
+}
+
+#[cfg(not(target_os = "android"))]
+fn fmt_timestamp_ms(ts_ms: i64) -> String {
+    DateTime::from_timestamp_millis(ts_ms)
+        .map(|dt| dt.with_timezone(&Local).format("%d %b %Y, %I:%M %p").to_string())
+        .unwrap_or_else(|| "Live".into())
+}
+
+#[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: android_activity::AndroidApp) {
-    // Cap Rayon worker threads on mobile to save thread stack & allocator overhead
-    let _ = rayon::ThreadPoolBuilder::new().num_threads(2).build_global();
-
     // Ask Android bionic/Scudo allocator to aggressively return freed native pages to the OS
     unsafe {
         extern "C" {

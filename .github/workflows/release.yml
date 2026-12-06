@@ -331,6 +331,27 @@ jobs:
           export AR_aarch64_linux_android="$TOOLCHAIN/llvm-ar"
 
           cd dinodisk-slint
+
+          # Subset embedded Montserrat fonts (665 KB -> ~45 KB) & convert launcher PNGs to WebP
+          python3 -m pip install -q fonttools pillow
+          for f in ui/assets/Montserrat-Regular.ttf ui/assets/Montserrat-SemiBold.ttf; do
+            python3 -m fontTools.subset "$f" \
+              --unicodes="U+0020-00FF,U+2010-2026,U+2190-2193,U+2264-2265,U+25CF" \
+              --layout-features="kern,liga" \
+              --no-hinting \
+              --output-file="${f}.sub"
+            mv "${f}.sub" "$f"
+          done
+          python3 -c '
+          import glob, os
+          from PIL import Image
+          for p in glob.glob("android/app/src/main/res/mipmap-*/*.png"):
+              im = Image.open(p)
+              im.save(p[:-4] + ".webp", "WEBP", quality=88, method=6)
+              os.remove(p)
+          '
+
+          export RUSTFLAGS="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,-z,max-page-size=16384"
           cargo build --target aarch64-linux-android --lib --profile release-android
 
           mkdir -p android/app/src/main/jniLibs/arm64-v8a

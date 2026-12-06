@@ -1,6 +1,8 @@
 fn main() {
-    let config = slint_build::CompilerConfiguration::new()
-        .with_style("fluent-dark".into());
+    let mut config = slint_build::CompilerConfiguration::new();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        config = config.embed_resources(slint_build::EmbedResourcesKind::EmbedForSoftwareRenderer);
+    }
     slint_build::compile_with_config("ui/app.slint", config)
         .expect("Failed to compile ui/app.slint");
 

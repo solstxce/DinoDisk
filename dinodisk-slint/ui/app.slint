@@ -1,9 +1,30 @@
 import "./assets/Montserrat-Regular.ttf";
 import "./assets/Montserrat-SemiBold.ttf";
-import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 export { Theme }
+
+component ScrollView inherits Rectangle {
+    clip: true;
+
+    flick := Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: parent.width;
+        interactive: true;
+        @children
+    }
+
+    if flick.content-height > self.height && self.height > 20px: Rectangle {
+        x: parent.width - 5px;
+        y: clamp(-flick.content-y / max(1px, flick.content-height - parent.height), 0, 1) * (parent.height - self.height);
+        width: 3.5px;
+        height: max(24px, parent.height * (parent.height / max(1px, flick.content-height)));
+        border-radius: 2px;
+        background: Theme.border;
+        opacity: 0.65;
+    }
+}
 
 export struct DriveItem {
     id: string,
@@ -2807,21 +2828,22 @@ export component AppWindow inherits Window {
                                         vertical-alignment: center;
                                     }
 
-                                    if !root.is-mobile: PillButton {
+                                    if !root.is-mobile && e.path != "": PillButton {
                                         height: 26px;
                                         y: (parent.height - self.height) / 2;
                                         label: "+ Stage";
                                         clicked => { root.stage-item(e.path); }
                                     }
 
-                                    if !root.is-mobile: PillButton {
+                                    if !root.is-mobile && e.path != "": PillButton {
                                         height: 26px;
                                         y: (parent.height - self.height) / 2;
                                         label: "Copy";
                                         clicked => { root.copy-path(e.path); }
                                     }
 
-                                    PillButton {
+                                    if e.path != "": PillButton {
+                                        width: root.is-mobile ? 48px : 60px;
                                         height: 26px;
                                         y: (parent.height - self.height) / 2;
                                         label: root.is-mobile ? "Del" : "Delete";
