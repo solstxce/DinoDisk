@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -20,14 +20,25 @@ import {
   X,
 } from "lucide-react";
 import { DiskCard } from "@/components/DiskCard";
-import { SpaceAnalyzer } from "@/components/SpaceAnalyzer";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import {
   SettingsDrawer,
   type UpdateInfo,
   type UpdateProgress,
 } from "@/components/SettingsDrawer";
-import { mergeHdsHistory, recordTemps, tempSeries, type TempSample } from "@/lib/history";
+import {
+  loadCachedDisks,
+  loadHistory,
+  mergeHdsHistory,
+  recordTemps,
+  saveCachedDisks,
+  tempSeries,
+  type TempSample,
+} from "@/lib/history";
+
+const SpaceAnalyzer = lazy(() =>
+  import("@/components/SpaceAnalyzer").then((m) => ({ default: m.SpaceAnalyzer })),
+);
 import {
   loadLayoutState,
   presetTiles,
@@ -45,13 +56,13 @@ const REFRESH_MS = 10_000;
 const HDS_PROMPT_KEY = "dinodisk.hds.prompted";
 
 export default function App() {
-  const [disks, setDisks] = useState<DiskInfo[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [disks, setDisks] = useState<DiskInfo[]>(() => loadCachedDisks());
+  const [loading, setLoading] = useState(() => loadCachedDisks().length === 0);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<number>(0);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [version, setVersion] = useState<string | null>(null);
-  const [history, setHistory] = useState<Record<string, TempSample[]>>({});
+  const [history, setHistory] = useState<Record<string, TempSample[]>>(() => loadHistory());
   const [importNote, setImportNote] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [showHdsPrompt, setShowHdsPrompt] = useState(false);
@@ -282,6 +293,7 @@ export default function App() {
     try {
       const result = await invoke<DiskInfo[]>("scan_disks");
       setDisks(result);
+      saveCachedDisks(result);
       setHistory(recordTemps(result));
       setSelected((s) => Math.min(s, Math.max(0, result.length - 1)));
     } catch (e) {
@@ -554,7 +566,15 @@ export default function App() {
       {/* Main Workspace */}
       {appMode === "space" ? (
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <SpaceAnalyzer />
+          <Suspense
+            fallback={
+              <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">
+                Loading Space Analyzer…
+              </div>
+            }
+          >
+            <SpaceAnalyzer />
+          </Suspense>
         </div>
       ) : (
       <div className="relative flex min-h-0 flex-1 overflow-hidden">

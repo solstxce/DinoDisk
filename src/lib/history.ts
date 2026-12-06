@@ -42,8 +42,37 @@ function save(history: History) {
 
 function prune(samples: TempSample[]): TempSample[] {
   const cutoff = Date.now() - MAX_AGE_MS;
-  const kept = samples.filter((s) => s.t >= cutoff);
+  const kept = samples
+    .filter((s) => s.t >= cutoff && s.temp > 0 && s.temp <= 120)
+    .map((s) =>
+      s.max != null && (s.max <= 0 || s.max > 120)
+        ? { t: s.t, temp: s.temp }
+        : s,
+    );
   return kept.length > MAX_POINTS ? kept.slice(kept.length - MAX_POINTS) : kept;
+}
+
+const CACHED_DISKS_KEY = "dinodisk.lastDisks.v1";
+
+export function loadCachedDisks(): DiskInfo[] {
+  try {
+    const raw = localStorage.getItem(CACHED_DISKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as DiskInfo[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCachedDisks(disks: DiskInfo[]): void {
+  try {
+    if (disks.length > 0) {
+      localStorage.setItem(CACHED_DISKS_KEY, JSON.stringify(disks));
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function recordTemps(disks: DiskInfo[]): History {
@@ -68,6 +97,15 @@ export function recordTemps(disks: DiskInfo[]): History {
     return next;
   }
   return history;
+}
+
+export function loadHistory(): History {
+  const h = load();
+  // Clean any previously persisted invalid temps (e.g. -2°C from asleep HDS drives)
+  for (const k of Object.keys(h)) {
+    h[k] = prune(h[k]);
+  }
+  return h;
 }
 
 export function tempSeries(history: History, disk: DiskInfo): TempSample[] {

@@ -762,33 +762,24 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
 
     #[cfg(desktop)]
-    let builder = builder
-        .setup(|app| {
-            tray::init_tray(app.handle())?;
+    let builder = builder.setup(|app| {
+        tray::init_tray(app.handle())?;
 
-            // Keep tray temperature badges accurate & live every 15s (even when minimized/hidden)
-            // and push live updates to the frontend so UI and tray stay 100% in sync.
-            let handle = app.handle().clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_secs(15));
-                if let Ok(disks) = scan_disks_inner() {
-                    tray::sync_tray(&handle, &disks);
-                    if let Some(window) = handle.get_webview_window("main") {
-                        let _ = tauri::Emitter::emit(&window, "disks-updated", &disks);
-                    }
+        // Immediate startup pre-scan + 15s live background polling (keeps tray accurate even when WebView is asleep)
+        let handle = app.handle().clone();
+        std::thread::spawn(move || loop {
+            if let Ok(disks) = scan_disks_inner() {
+                tray::sync_tray(&handle, &disks);
+                if let Some(window) = handle.get_webview_window("main") {
+                    let _ = tauri::Emitter::emit(&window, "disks-updated", &disks);
                 }
-            });
-            Ok(())
-        })
-        .on_window_event(|window, event| {
-            // Minimize to system tray instead of exiting so tray temp widgets stay live
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let _ = window.hide();
-                api.prevent_close();
             }
+            std::thread::sleep(std::time::Duration::from_secs(15));
         });
+        Ok(())
+    });
 
-    builder
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             scan_disks,
             run_self_test,
@@ -805,6 +796,17 @@ pub fn run() {
             check_for_update,
             download_and_install_update
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|_app_handle, event| {
+        #[cfg(desktop)]
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            // Closing the window destroys the WebView (freeing ~140 MB RAM) while keeping
+            // the Rust tray badges alive. Clicking "Quit DinoDisk" passes code = Some(0).
+            if code.is_none() {
+                api.prevent_exit();
+            }
+        }
+    });
 }

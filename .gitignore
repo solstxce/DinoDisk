@@ -17,7 +17,6 @@ keystore/
 src-tauri/gen/android/keystore.properties
 src-tauri/gen/android/app/src/main/assets/
 setup-win/target
-dinodisk-native/target
 
 # Editor directories and files
 .vscode/*

@@ -155,6 +155,24 @@ fn show_main_window<R: Runtime>(app: &AppHandle<R>, select_index: Option<usize>)
         if let Some(idx) = select_index {
             let _ = window.emit("select-drive", idx);
         }
+        return;
+    }
+
+    // Window was destroyed during zero-RAM tray sleep: recreate it cleanly from config
+    if let Some(win_cfg) = app.config().app.windows.first() {
+        if let Ok(builder) = tauri::WebviewWindowBuilder::from_config(app, win_cfg) {
+            if let Ok(window) = builder.build() {
+                let _ = window.show();
+                let _ = window.set_focus();
+                if let Some(idx) = select_index {
+                    let win_clone = window.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(350));
+                        let _ = win_clone.emit("select-drive", idx);
+                    });
+                }
+            }
+        }
     }
 }
 

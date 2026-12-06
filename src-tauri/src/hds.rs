@@ -92,11 +92,19 @@ pub fn parse_sta(path: &str) -> Result<Vec<HdsDaySample>, String> {
             continue;
         }
         if let Some((day, raw)) = parse_day_line(key, value) {
+            if raw.avg_temp <= 0.0 || raw.avg_temp > 120.0 {
+                continue;
+            }
+            let max_temp = if raw.max_temp > 0.0 && raw.max_temp <= 120.0 {
+                Some(raw.max_temp)
+            } else {
+                None
+            };
             out.push(HdsDaySample {
                 serial: serial.clone(),
                 model: model.clone(),
                 day_ms: delphi_day_to_ms(day),
-                max_temp: Some(raw.max_temp),
+                max_temp,
                 avg_temp: Some(raw.avg_temp),
                 health: raw.health,
                 power_on_seconds: raw.power_on,
