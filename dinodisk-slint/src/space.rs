@@ -125,6 +125,71 @@ fn friendly_volume_name(raw_name: &str, mount: &str) -> String {
     }
 }
 
+#[cfg(target_os = "android")]
+pub fn list_volumes() -> Vec<VolumeInfo> {
+    let disks = Disks::new_with_refreshed_list();
+    let mut internal: Option<VolumeInfo> = None;
+    let mut externals: Vec<VolumeInfo> = Vec::new();
+    let mut seen_mounts = std::collections::HashSet::new();
+
+    for d in disks.list().iter().filter(|d| d.total_space() > 0) {
+        let total = d.total_space();
+        let used = total.saturating_sub(d.available_space());
+        let mount = d.mount_point().to_string_lossy().to_string();
+        let raw_name = d.name().to_string_lossy().trim().to_string();
+        let fs_raw = d.file_system().to_string_lossy().to_string();
+
+        // Map /data or /storage/emulated -> single scannable Internal Storage (/storage/emulated/0)
+        if mount == "/storage/emulated" || mount == "/storage/emulated/0" || mount == "/data" {
+            let prefer_fs = if fs_raw.eq_ignore_ascii_case("fuse") {
+                internal.as_ref().map(|v| v.fs.clone()).unwrap_or_else(|| "Internal".into())
+            } else {
+                fs_raw
+            };
+            internal = Some(VolumeInfo {
+                name: "Internal Storage".into(),
+                mount: "/storage/emulated/0".into(),
+                device: raw_name,
+                fs: prefer_fs,
+                total_bytes: total,
+                used_bytes: used,
+            });
+            continue;
+        }
+
+        // Include removable External SD / USB OTG volumes (/storage/<UUID>)
+        if mount.starts_with("/storage/")
+            && !mount.starts_with("/storage/emulated")
+            && !mount.starts_with("/storage/self")
+            && seen_mounts.insert(mount.clone())
+        {
+            externals.push(VolumeInfo {
+                name: friendly_volume_name(&raw_name, &mount),
+                mount,
+                device: raw_name,
+                fs: fs_raw,
+                total_bytes: total,
+                used_bytes: used,
+            });
+        }
+    }
+
+    // Order: Internal Storage first, then External Disks sorted largest -> smallest
+    externals.sort_by(|a, b| {
+        b.total_bytes
+            .cmp(&a.total_bytes)
+            .then_with(|| a.mount.cmp(&b.mount))
+    });
+
+    let mut out = Vec::new();
+    if let Some(int) = internal {
+        out.push(int);
+    }
+    out.extend(externals);
+    out
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn list_volumes() -> Vec<VolumeInfo> {
     let disks = Disks::new_with_refreshed_list();
     let mut rows: Vec<(u8, VolumeInfo)> = disks

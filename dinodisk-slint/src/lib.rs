@@ -1393,6 +1393,18 @@ pub fn run_app() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         let st = Arc::clone(&state);
         ui.on_scan_volume(move |mount: SharedString| {
+            #[cfg(target_os = "android")]
+            {
+                if !android_storage::ensure_storage_permission() {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_toast_text(
+                            "Enable 'All files access' for DinoDisk, then tap the drive again"
+                                .into(),
+                        );
+                    }
+                    return;
+                }
+            }
             spawn_space_scan(ui_weak.clone(), Arc::clone(&st), mount.to_string());
         });
     }

@@ -3,6 +3,7 @@ package com.admin.dinodisk
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
@@ -57,6 +58,32 @@ object AndroidTelemetry {
     obj.put("left", (leftPx / density).toDouble())
     obj.put("right", (rightPx / density).toDouble())
     return obj.toString()
+  }
+
+  @JvmStatic
+  fun ensureStoragePermission(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      if (Environment.isExternalStorageManager()) {
+        return true
+      }
+      try {
+        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+          data = Uri.parse("package:${context.packageName}")
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+      } catch (_: Throwable) {
+        try {
+          val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          context.startActivity(fallback)
+        } catch (_: Throwable) {
+        }
+      }
+      return false
+    }
+    return true
   }
 
   @JvmStatic

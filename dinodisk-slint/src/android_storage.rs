@@ -312,6 +312,56 @@ pub fn get_safe_insets_dp() -> (f32, f32, f32, f32) {
     }
 }
 
+/// Checks Android All-Files-Access (`MANAGE_EXTERNAL_STORAGE`) permission and opens
+/// the system toggle screen if not yet granted. Returns `true` when ready to scan.
+pub fn ensure_storage_permission() -> bool {
+    let result = (|| -> Option<bool> {
+        let ctx = ndk_context::android_context();
+        let vm_ptr = ctx.vm();
+        let context_ptr = ctx.context();
+        if vm_ptr.is_null() || context_ptr.is_null() {
+            return None;
+        }
+        let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.ok()?;
+        let mut env = vm.attach_current_thread().ok()?;
+        let context_obj = unsafe { JObject::from_raw(context_ptr.cast()) };
+
+        let class_loader = env
+            .call_method(&context_obj, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        let class_name = env
+            .new_string("com.admin.dinodisk.AndroidTelemetry")
+            .ok()?;
+        let loaded_cls_obj = env
+            .call_method(
+                &class_loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[JValue::Object(&class_name)],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+
+        let telemetry_cls: JClass = loaded_cls_obj.into();
+        let granted = env
+            .call_static_method(
+                telemetry_cls,
+                "ensureStoragePermission",
+                "(Landroid/content/Context;)Z",
+                &[JValue::Object(&context_obj)],
+            )
+            .ok()?
+            .z()
+            .ok()?;
+        std::mem::forget(context_obj);
+        Some(granted)
+    })();
+    result.unwrap_or(true)
+}
+
 /// Invokes `com.admin.dinodisk.UsbSmartReader.runSelfTest(context, deviceName, kind)` via JNI.
 pub fn run_usb_self_test(device: &str, kind: &str) -> Result<String, String> {
     let ctx = ndk_context::android_context();
