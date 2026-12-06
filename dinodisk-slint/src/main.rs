@@ -3,10 +3,15 @@
 mod smart;
 mod space;
 mod themes;
+mod tray;
+mod tweakcn_presets;
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use chrono::{DateTime, Local};
+use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -23,16 +28,18 @@ struct StagedEntry {
 struct AppState {
     disks: Vec<smart::DiskInfo>,
     history: HashMap<String, Vec<smart::TempSample>>,
+    cur_chart_samples: Vec<smart::TempSample>,
     selected: usize,
     timeframe: i32,
+    settings: themes::UserSettings,
     theme_idx: usize,
-    is_dark: bool,
     cur_space_mount: Option<String>,
     cur_space_path: Option<String>,
     space_trees: HashMap<String, space::SpaceNode>,
     staged: Vec<StagedEntry>,
     pending_delete: Vec<StagedEntry>,
     pending_from_staged: bool,
+    tray_dirty: bool,
 }
 
 fn now_ms() -> i64 {
@@ -255,7 +262,8 @@ fn to_drive_item(d: &smart::DiskInfo, samples: &[smart::TempSample]) -> DriveIte
 }
 
 fn apply_theme(ui: &AppWindow, theme_idx: usize, is_dark: bool) {
-    let def = &themes::THEMES[theme_idx % themes::THEMES.len()];
+    let idx = theme_idx % themes::TWEAKCN_THEMES.len();
+    let def = &themes::TWEAKCN_THEMES[idx];
     let p = if is_dark { &def.dark } else { &def.light };
     let t = ui.global::<Theme>();
     t.set_is_dark(is_dark);
@@ -280,9 +288,22 @@ fn apply_theme(ui: &AppWindow, theme_idx: usize, is_dark: bool) {
     t.set_warn_soft(themes::rgba(p.warn, if is_dark { 36 } else { 28 }));
     t.set_crit(themes::rgb(p.crit));
     t.set_crit_soft(themes::rgba(p.crit, if is_dark { 36 } else { 28 }));
+
+    let opts: Vec<ThemeOption> = themes::TWEAKCN_THEMES
+        .iter()
+        .enumerate()
+        .map(|(i, td)| ThemeOption {
+            name: td.name.into(),
+            sw0: themes::rgb(td.swatches[0]),
+            sw1: themes::rgb(td.swatches[1]),
+            sw2: themes::rgb(td.swatches[2]),
+            active: i == idx,
+        })
+        .collect();
+    ui.set_theme_options(ModelRc::new(VecModel::from(opts)));
 }
 
-fn sync_ui(ui: &AppWindow, st: &AppState) {
+fn sync_ui(ui: &AppWindow, st: &mut AppState) {
     let items: Vec<DriveItem> = st
         .disks
         .iter()
@@ -343,6 +364,18 @@ fn sync_ui(ui: &AppWindow, st: &AppState) {
         })
         .collect();
     ui.set_attributes(ModelRc::new(VecModel::from(attrs)));
+
+    // Self-tests model
+    let st_rows: Vec<SelfTestRow> = disk
+        .self_tests
+        .iter()
+        .map(|t| SelfTestRow {
+            test_type: t.test_type.clone().into(),
+            status: t.status.clone().into(),
+            hours: t.lifetime_hours.clone().into(),
+        })
+        .collect();
+    ui.set_self_tests(ModelRc::new(VecModel::from(st_rows)));
 
     // Radial Thermal Gauge (135° to 405° = 270° sweep)
     ui.set_gauge_bg_arc(build_arc_path(80.0, 80.0, 62.0, 135.0, 405.0).into());
@@ -469,6 +502,7 @@ fn sync_ui(ui: &AppWindow, st: &AppState) {
     ui.set_chart_line(line.into());
     ui.set_chart_area(area.into());
     ui.set_chart_max_line(if has_max { max_line } else { String::new() }.into());
+    st.cur_chart_samples = samples;
 }
 
 fn spawn_disk_scan(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>) {
@@ -497,7 +531,8 @@ fn spawn_disk_scan(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>)
                         smart::save_cached_disks(&disks);
                         smart::save_history(&st.history);
                         st.disks = disks;
-                        sync_ui(&ui, &st);
+                        st.tray_dirty = true;
+                        sync_ui(&ui, &mut st);
                     }
                     Err(e) => {
                         ui.set_toast_text(format!("SMART scan note: {e}").into());
@@ -768,6 +803,11 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let cached = smart::load_cached_disks();
     let history = smart::load_history();
+    let settings = themes::UserSettings::load(&smart::data_dir());
+    let theme_idx = settings.theme_index();
+    let is_dark = settings.is_dark;
+    let refresh_secs = settings.refresh_secs;
+    let tray_enabled = settings.tray_enabled;
     let hds_exists = smart::default_hds_path().is_file();
     let hds_done_marker = smart::data_dir().join("hds-imported.flag");
     let show_hds_prompt = hds_exists && !hds_done_marker.exists();
@@ -775,24 +815,28 @@ fn main() -> Result<(), slint::PlatformError> {
     let state = Arc::new(Mutex::new(AppState {
         disks: cached,
         history,
+        cur_chart_samples: Vec::new(),
         selected: 0,
         timeframe: 3,
-        theme_idx: 0,
-        is_dark: true,
+        settings,
+        theme_idx,
         cur_space_mount: None,
         cur_space_path: None,
         space_trees: HashMap::new(),
         staged: Vec::new(),
         pending_delete: Vec::new(),
         pending_from_staged: false,
+        tray_dirty: true,
     }));
 
-    apply_theme(&ui, 0, true);
+    apply_theme(&ui, theme_idx, is_dark);
+    ui.set_refresh_secs(refresh_secs as i32);
+    ui.set_tray_enabled(tray_enabled);
     ui.set_hds_prompt(show_hds_prompt);
     {
-        let st = state.lock().unwrap();
+        let mut st = state.lock().unwrap();
         if !st.disks.is_empty() {
-            sync_ui(&ui, &st);
+            sync_ui(&ui, &mut st);
         }
     }
 
@@ -822,7 +866,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut s = st.lock().unwrap();
                 s.selected = idx.max(0) as usize;
-                sync_ui(&ui, &s);
+                sync_ui(&ui, &mut s);
             }
         });
     }
@@ -835,7 +879,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_timeframe(tf);
                 let mut s = st.lock().unwrap();
                 s.timeframe = tf;
-                sync_ui(&ui, &s);
+                sync_ui(&ui, &mut s);
             }
         });
     }
@@ -846,8 +890,25 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_cycle_theme(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut s = st.lock().unwrap();
-                s.theme_idx = (s.theme_idx + 1) % themes::THEMES.len();
-                apply_theme(&ui, s.theme_idx, s.is_dark);
+                s.theme_idx = (s.theme_idx + 1) % themes::TWEAKCN_THEMES.len();
+                s.settings.theme_id = themes::TWEAKCN_THEMES[s.theme_idx].id.into();
+                s.settings.save(&smart::data_dir());
+                apply_theme(&ui, s.theme_idx, s.settings.is_dark);
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let st = Arc::clone(&state);
+        ui.on_select_theme(move |idx| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut s = st.lock().unwrap();
+                let i = (idx.max(0) as usize) % themes::TWEAKCN_THEMES.len();
+                s.theme_idx = i;
+                s.settings.theme_id = themes::TWEAKCN_THEMES[i].id.into();
+                s.settings.save(&smart::data_dir());
+                apply_theme(&ui, i, s.settings.is_dark);
             }
         });
     }
@@ -858,9 +919,93 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_toggle_dark(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut s = st.lock().unwrap();
-                s.is_dark = !s.is_dark;
-                apply_theme(&ui, s.theme_idx, s.is_dark);
+                s.settings.is_dark = !s.settings.is_dark;
+                s.settings.save(&smart::data_dir());
+                apply_theme(&ui, s.theme_idx, s.settings.is_dark);
             }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let st = Arc::clone(&state);
+        ui.on_set_refresh_secs(move |secs| {
+            let mut s = st.lock().unwrap();
+            s.settings.refresh_secs = secs.max(0) as u64;
+            s.settings.save(&smart::data_dir());
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_refresh_secs(secs.max(0));
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let st = Arc::clone(&state);
+        ui.on_toggle_tray(move || {
+            let mut s = st.lock().unwrap();
+            s.settings.tray_enabled = !s.settings.tray_enabled;
+            s.tray_dirty = true;
+            s.settings.save(&smart::data_dir());
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_tray_enabled(s.settings.tray_enabled);
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let st = Arc::clone(&state);
+        ui.on_chart_hover(move |frac: f32| {
+            let s = st.lock().unwrap();
+            if s.cur_chart_samples.is_empty() {
+                return;
+            }
+            let idx = ((frac.clamp(0.0, 1.0) * (s.cur_chart_samples.len() - 1) as f32).round() as usize)
+                .min(s.cur_chart_samples.len() - 1);
+            let sample = &s.cur_chart_samples[idx];
+            let ts_str = DateTime::from_timestamp_millis(sample.ts_ms)
+                .map(|dt| dt.with_timezone(&Local).format("%d %b %Y, %I:%M %p").to_string())
+                .unwrap_or_else(|| "Live".into());
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_chart_hover_time(ts_str.into());
+                ui.set_chart_hover_temp(format!("{:.1}°C", sample.temp).into());
+                ui.set_chart_hover_max(
+                    sample
+                        .max_temp
+                        .map(|m| format!("{m:.1}°C"))
+                        .unwrap_or_default()
+                        .into(),
+                );
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let st = Arc::clone(&state);
+        ui.on_run_self_test(move |kind: SharedString| {
+            let (dev, dt) = {
+                let s = st.lock().unwrap();
+                if let Some(d) = s.disks.get(s.selected) {
+                    (d.device.clone(), d.dev_type.clone())
+                } else {
+                    return;
+                }
+            };
+            let k = kind.to_string();
+            let ui_w = ui_weak.clone();
+            std::thread::spawn(move || {
+                let msg = match smart::run_self_test(&dev, &dt, &k) {
+                    Ok(_) => format!("Started {k} SMART self-test on {dev}"),
+                    Err(e) => format!("Self-test error: {e}"),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        ui.set_toast_text(msg.into());
+                    }
+                });
+            });
         });
     }
 
@@ -887,7 +1032,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = std::fs::write(smart::data_dir().join("hds-imported.flag"), "1");
                         ui.set_hds_prompt(false);
                         ui.set_toast_text(format!("Imported {n} historical HDS temperature samples").into());
-                        sync_ui(&ui, &s);
+                        sync_ui(&ui, &mut s);
                     }
                     Err(e) => {
                         ui.set_toast_text(format!("HDS import: {e}").into());
@@ -1155,15 +1300,77 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // Close-to-tray behavior when tray widgets are enabled
+    {
+        let ui_weak = ui.as_weak();
+        let st = Arc::clone(&state);
+        ui.window().on_close_requested(move || {
+            let tray_on = st.lock().unwrap().settings.tray_enabled;
+            if tray_on {
+                if let Some(ui) = ui_weak.upgrade() {
+                    let _ = ui.hide();
+                }
+                CloseRequestResponse::KeepWindowShown
+            } else {
+                let _ = slint::quit_event_loop();
+                CloseRequestResponse::HideWindow
+            }
+        });
+    }
+
     // Kick off initial live SMART scan immediately
     spawn_disk_scan(ui.as_weak(), Arc::clone(&state));
 
-    // Background 30-second auto-refresh thread
+    // UI-thread timer (200ms): keeps tray temperature icons in sync & handles tray clicks/menu
+    let tray_mgr = Rc::new(RefCell::new(tray::TrayManager::new()));
+    let tray_timer = Timer::default();
+    {
+        let ui_weak = ui.as_weak();
+        let st = Arc::clone(&state);
+        let tm = Rc::clone(&tray_mgr);
+        tray_timer.start(TimerMode::Repeated, Duration::from_millis(200), move || {
+            let mut mgr = tm.borrow_mut();
+            let (dirty, enabled, disks) = {
+                let mut s = st.lock().unwrap();
+                let d = s.tray_dirty;
+                s.tray_dirty = false;
+                (d, s.settings.tray_enabled, if d { s.disks.clone() } else { Vec::new() })
+            };
+            if dirty {
+                mgr.sync(&disks, enabled);
+            }
+            if let Some(act) = mgr.poll_action() {
+                match act {
+                    tray::TrayAction::Show => {
+                        if let Some(ui) = ui_weak.upgrade() {
+                            let _ = ui.show();
+                        }
+                    }
+                    tray::TrayAction::Refresh => {
+                        spawn_disk_scan(ui_weak.clone(), Arc::clone(&st));
+                    }
+                    tray::TrayAction::Quit => {
+                        let _ = slint::quit_event_loop();
+                    }
+                }
+            }
+        });
+    }
+
+    // Configurable auto-refresh background thread
     {
         let ui_weak = ui.as_weak();
         let st = Arc::clone(&state);
         std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(30));
+            let secs = st.lock().unwrap().settings.refresh_secs;
+            if secs == 0 {
+                std::thread::sleep(Duration::from_secs(5));
+                if ui_weak.upgrade().is_none() {
+                    break;
+                }
+                continue;
+            }
+            std::thread::sleep(Duration::from_secs(secs.max(5)));
             if ui_weak.upgrade().is_none() {
                 break;
             }
@@ -1171,5 +1378,6 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    ui.run()
+    ui.show()?;
+    slint::run_event_loop_until_quit()
 }

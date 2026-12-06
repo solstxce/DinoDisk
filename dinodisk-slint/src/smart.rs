@@ -36,8 +36,16 @@ pub struct NvmeHealth {
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
+pub struct SelfTestEntry {
+    pub test_type: String,
+    pub status: String,
+    pub lifetime_hours: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct DiskInfo {
     pub device: String,
+    pub dev_type: String,
     pub protocol: String,
     pub model: String,
     pub family: String,
@@ -52,6 +60,7 @@ pub struct DiskInfo {
     pub power_cycles: Option<u64>,
     pub attributes: Vec<SmartAttribute>,
     pub nvme: Option<NvmeHealth>,
+    pub self_tests: Vec<SelfTestEntry>,
     pub status: String,
     pub error: Option<String>,
 }
@@ -319,6 +328,52 @@ fn windows_disk_meta() -> &'static HashMap<String, WinDiskMeta> {
     })
 }
 
+fn parse_self_tests(json: &Value) -> Vec<SelfTestEntry> {
+    let mut out = Vec::new();
+    let table = json
+        .pointer("/ata_smart_self_test_log/standard/table")
+        .or_else(|| json.pointer("/nvme_self_test_log/table"))
+        .and_then(|t| t.as_array());
+    if let Some(arr) = table {
+        for item in arr.iter().take(20) {
+            let test_type = item
+                .pointer("/type/string")
+                .or_else(|| item.pointer("/self_test_code/string"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Self-test")
+                .to_string();
+            let status = item
+                .pointer("/status/string")
+                .or_else(|| item.pointer("/self_test_result/string"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Unknown")
+                .to_string();
+            let hrs = item
+                .get("lifetime_hours")
+                .or_else(|| item.get("power_on_hours"))
+                .and_then(|v| v.as_u64())
+                .map(|h| format!("{h}h"))
+                .unwrap_or_else(|| "—".into());
+            out.push(SelfTestEntry {
+                test_type,
+                status,
+                lifetime_hours: hrs,
+            });
+        }
+    }
+    out
+}
+
+pub fn run_self_test(device: &str, dev_type: &str, kind: &str) -> Result<String, String> {
+    let mut args = vec!["-t", kind];
+    if !dev_type.is_empty() {
+        args.push("-d");
+        args.push(dev_type);
+    }
+    args.push(device);
+    run_smartctl(&args)
+}
+
 pub fn scan_disks() -> Result<Vec<DiskInfo>, String> {
     let scan_raw = run_smartctl(&["--scan-open", "-j"])?;
     let scan_json: Value = serde_json::from_str(&scan_raw).map_err(|e| e.to_string())?;
@@ -370,6 +425,7 @@ pub fn scan_disks() -> Result<Vec<DiskInfo>, String> {
 
         let mut disk = DiskInfo {
             device: name.to_string(),
+            dev_type: dev_type.to_string(),
             protocol: dev.get("protocol").and_then(|x| x.as_str()).unwrap_or("").to_string(),
             model: json.get("model_name").and_then(|x| x.as_str()).unwrap_or(name).to_string(),
             family: json.get("model_family").and_then(|x| x.as_str()).unwrap_or("").to_string(),
@@ -387,6 +443,7 @@ pub fn scan_disks() -> Result<Vec<DiskInfo>, String> {
             power_cycles: json.pointer("/power_cycle_count").and_then(|x| x.as_u64()),
             attributes,
             nvme,
+            self_tests: parse_self_tests(&json),
             status: "unknown".into(),
             error: err,
         };

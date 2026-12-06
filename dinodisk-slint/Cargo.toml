@@ -16,6 +16,8 @@ serde_json = "1"
 rayon = "1.10"
 sysinfo = "0.33"
 trash = "5"
+chrono = "0.4"
+tray-icon = "0.19"
 
 [build-dependencies]
 slint-build = "1.9"

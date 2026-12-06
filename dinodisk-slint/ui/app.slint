@@ -84,6 +84,20 @@ export struct StagedItem {
     is-dir: bool,
 }
 
+export struct ThemeOption {
+    name: string,
+    sw0: color,
+    sw1: color,
+    sw2: color,
+    active: bool,
+}
+
+export struct SelfTestRow {
+    test-type: string,
+    status: string,
+    hours: string,
+}
+
 component PillButton inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
@@ -443,8 +457,22 @@ export component AppWindow inherits Window {
     in-out property <string> gauge-label: "No data";
     in-out property <int> gauge-level: 0;
 
-    // Attributes
+    // Attributes & Self-tests
     in-out property <[AttrRow]> attributes;
+    in-out property <[SelfTestRow]> self-tests;
+
+    // Interactive Chart Hover Tooltip
+    in-out property <bool> chart-hover-active: false;
+    in-out property <float> chart-hover-frac: 0.0;
+    in-out property <string> chart-hover-time: "";
+    in-out property <string> chart-hover-temp: "";
+    in-out property <string> chart-hover-max: "";
+
+    // Settings Drawer (42 TweakCN themes + preferences)
+    in-out property <bool> settings-open: false;
+    in-out property <[ThemeOption]> theme-options;
+    in-out property <int> refresh-secs: 15;
+    in-out property <bool> tray-enabled: true;
 
     // Space Analyzer
     in-out property <[VolumeItem]> volumes;
@@ -494,6 +522,11 @@ export component AppWindow inherits Window {
     callback confirm-perma-step2();
     callback confirm-perma-execute();
     callback confirm-cancel();
+    callback select-theme(int);
+    callback set-refresh-secs(int);
+    callback toggle-tray();
+    callback chart-hover(float);
+    callback run-self-test(string);
 
     VerticalLayout {
         // ---- Top Header Bar ----
@@ -608,7 +641,7 @@ export component AppWindow inherits Window {
                     PillButton {
                         y: (parent.height - self.height) / 2;
                         label: Theme.theme-name;
-                        clicked => { root.cycle-theme(); }
+                        clicked => { root.settings-open = true; }
                     }
 
                     PillButton {
@@ -619,14 +652,15 @@ export component AppWindow inherits Window {
 
                     PillButton {
                         y: (parent.height - self.height) / 2;
-                        label: "Import HDS";
-                        clicked => { root.import-hds(); }
+                        label: root.loading ? "Scanning…" : "Refresh";
+                        clicked => { root.refresh-clicked(); }
                     }
 
                     PillButton {
                         y: (parent.height - self.height) / 2;
-                        label: root.loading ? "Scanning…" : "Refresh";
-                        clicked => { root.refresh-clicked(); }
+                        label: "Settings";
+                        active: root.settings-open;
+                        clicked => { root.settings-open = !root.settings-open; }
                     }
                 }
             }
@@ -881,6 +915,12 @@ export component AppWindow inherits Window {
                                 active: root.active-tab == 3;
                                 clicked => { root.active-tab = 3; }
                             }
+                            PillButton {
+                                height: 28px;
+                                label: "Self-tests";
+                                active: root.active-tab == 4;
+                                clicked => { root.active-tab = 4; }
+                            }
                         }
                     }
 
@@ -1066,6 +1106,56 @@ export component AppWindow inherits Window {
                                                 commands: root.chart-line;
                                                 stroke: Theme.good;
                                                 stroke-width: 2px;
+                                            }
+
+                                            // Interactive hover crosshair + floating tooltip
+                                            if root.chart-hover-active: Rectangle {
+                                                x: parent.width * root.chart-hover-frac;
+                                                y: 0px;
+                                                width: 1px;
+                                                height: parent.height;
+                                                background: Theme.text-muted.with-alpha(0.6);
+                                            }
+
+                                            if root.chart-hover-active && root.chart-hover-temp != "": Rectangle {
+                                                width: 168px;
+                                                height: root.chart-hover-max != "" ? 62px : 46px;
+                                                x: root.chart-hover-frac > 0.62
+                                                    ? parent.width * root.chart-hover-frac - 178px
+                                                    : parent.width * root.chart-hover-frac + 10px;
+                                                y: 8px;
+                                                border-radius: 7px;
+                                                background: Theme.card;
+                                                border-width: 1px;
+                                                border-color: Theme.border-strong;
+                                                VerticalLayout {
+                                                    padding: 8px;
+                                                    spacing: 3px;
+                                                    Text { text: root.chart-hover-time; font-size: 10px; color: Theme.text-dim; overflow: elide; }
+                                                    HorizontalLayout {
+                                                        alignment: space-between;
+                                                        Text { text: "Temp"; font-size: 10.5px; color: Theme.text-muted; }
+                                                        Text { text: root.chart-hover-temp; font-size: 11px; font-weight: 600; color: Theme.good; }
+                                                    }
+                                                    if root.chart-hover-max != "": HorizontalLayout {
+                                                        alignment: space-between;
+                                                        Text { text: "Daily Max"; font-size: 10.5px; color: Theme.text-muted; }
+                                                        Text { text: root.chart-hover-max; font-size: 11px; font-weight: 600; color: Theme.text; }
+                                                    }
+                                                }
+                                            }
+
+                                            chart-ta := TouchArea {
+                                                moved => {
+                                                    root.chart-hover-active = true;
+                                                    root.chart-hover-frac = clamp(self.mouse-x / max(self.width, 1px), 0.0, 1.0);
+                                                    root.chart-hover(root.chart-hover-frac);
+                                                }
+                                                pointer-event(ev) => {
+                                                    if ev.kind == PointerEventKind.cancel {
+                                                        root.chart-hover-active = false;
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1351,6 +1441,44 @@ export component AppWindow inherits Window {
                         KpiCard { horizontal-stretch: 1; title: "Available Spare"; value: root.cur-drive.nvme-spare; subtitle: "Reserved NAND blocks"; value-color: Theme.good; }
                         KpiCard { horizontal-stretch: 1; title: "Data Written"; value: root.cur-drive.nvme-written; subtitle: "Lifetime writes"; }
                         KpiCard { horizontal-stretch: 1; title: "Data Read"; value: root.cur-drive.nvme-read; subtitle: "Lifetime reads"; }
+                    }
+
+                    // ---- TAB 4: SELF-TESTS ----
+                    if root.active-tab == 4: Rectangle {
+                        border-radius: Theme.radius-card;
+                        background: Theme.card;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 12px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "SMART Self-Test Log"; font-size: 13.5px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    PillButton { label: "Run Short Test"; primary: true; clicked => { root.run-self-test("short"); } }
+                                    PillButton { label: "Run Extended Test"; clicked => { root.run-self-test("long"); } }
+                                }
+                            }
+                            if root.self-tests.length == 0: Text {
+                                text: "No self-test records reported (may require Administrator privileges).";
+                                font-size: 12px;
+                                color: Theme.text-muted;
+                            }
+                            for t in root.self-tests: Rectangle {
+                                height: 34px;
+                                border-radius: 6px;
+                                background: Theme.surface-recessed;
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    Text { width: 170px; text: t.test-type; font-size: 12px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                                    Text { horizontal-stretch: 1; text: t.status; font-size: 11.5px; color: Theme.text-muted; vertical-alignment: center; overflow: elide; }
+                                    Text { width: 80px; text: t.hours; font-size: 11.5px; color: Theme.text-dim; horizontal-alignment: right; vertical-alignment: center; }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1792,6 +1920,130 @@ export component AppWindow inherits Window {
                 font-weight: 600;
                 color: Theme.text;
                 vertical-alignment: center;
+            }
+        }
+    }
+
+    // ---- Settings Drawer Overlay (42 TweakCN Themes + Preferences) ----
+    if root.settings-open: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000088;
+
+        TouchArea {
+            clicked => { root.settings-open = false; }
+        }
+
+        Rectangle {
+            width: 390px;
+            height: parent.height;
+            x: parent.width - self.width;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+
+            TouchArea {} // absorb clicks inside drawer
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Settings & Themes"; font-size: 15px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                    PillButton { height: 26px; label: "Close"; clicked => { root.settings-open = false; } }
+                }
+
+                Rectangle { height: 1px; background: Theme.border; }
+
+                // Appearance Mode
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Appearance"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        PillButton { height: 26px; label: "Dark"; active: Theme.is-dark; clicked => { if !Theme.is-dark { root.toggle-dark(); } } }
+                        PillButton { height: 26px; label: "Light"; active: !Theme.is-dark; clicked => { if Theme.is-dark { root.toggle-dark(); } } }
+                    }
+                }
+
+                // Auto-Refresh Interval
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Auto-Refresh"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        PillButton { height: 26px; label: "15s"; active: root.refresh-secs == 15; clicked => { root.set-refresh-secs(15); } }
+                        PillButton { height: 26px; label: "30s"; active: root.refresh-secs == 30; clicked => { root.set-refresh-secs(30); } }
+                        PillButton { height: 26px; label: "60s"; active: root.refresh-secs == 60; clicked => { root.set-refresh-secs(60); } }
+                        PillButton { height: 26px; label: "Off"; active: root.refresh-secs == 0; clicked => { root.set-refresh-secs(0); } }
+                    }
+                }
+
+                // System Tray Live Temp Widgets
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Tray Temp Widgets"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                    PillButton {
+                        height: 26px;
+                        label: root.tray-enabled ? "Enabled" : "Disabled";
+                        active: root.tray-enabled;
+                        clicked => { root.toggle-tray(); }
+                    }
+                }
+
+                // HDS Import
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Hard Disk Sentinel"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                    PillButton { height: 26px; label: "Import .sta"; clicked => { root.import-hds(); } }
+                }
+
+                Rectangle { height: 1px; background: Theme.border; }
+
+                Text {
+                    text: "TweakCN Themes (" + root.theme-options.length + ")";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.text-muted;
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for th[idx] in root.theme-options: Rectangle {
+                            height: 36px;
+                            border-radius: 7px;
+                            background: th.active ? Theme.card-selected : (thta.has-hover ? Theme.card-hover : Theme.surface-recessed);
+                            border-width: 1px;
+                            border-color: th.active ? Theme.good : Theme.border;
+                            thta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.select-theme(idx); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                alignment: space-between;
+                                Text {
+                                    text: th.name;
+                                    font-size: 12px;
+                                    font-weight: th.active ? 600 : 500;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                }
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    Rectangle { width: 12px; height: 12px; y: (parent.height - self.height) / 2; border-radius: 6px; background: th.sw0; border-width: 1px; border-color: Theme.border; }
+                                    Rectangle { width: 12px; height: 12px; y: (parent.height - self.height) / 2; border-radius: 6px; background: th.sw1; border-width: 1px; border-color: Theme.border; }
+                                    Rectangle { width: 12px; height: 12px; y: (parent.height - self.height) / 2; border-radius: 6px; background: th.sw2; border-width: 1px; border-color: Theme.border; }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

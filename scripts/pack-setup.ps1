@@ -1,6 +1,7 @@
 ﻿param(
     [string]$Target = "",
-    [string]$ArchLabel = "x64"
+    [string]$ArchLabel = "x64",
+    [string]$Engine = "slint"
 )
 
 $ErrorActionPreference = "Stop"
@@ -8,11 +9,18 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 $version = (Get-Content "package.json" | ConvertFrom-Json).version
-$relDir = if ($Target) { "src-tauri/target/$Target/release" } else { "src-tauri/target/release" }
-$appExe = Join-Path $relDir "dinodisk.exe"
-
-if (-not (Test-Path $appExe)) {
-    throw "Missing $appExe — run 'bun run tauri build' first."
+if ($Engine -eq "slint") {
+    $relDir = if ($Target) { "dinodisk-slint/target/$Target/release" } else { "dinodisk-slint/target/release" }
+    $appExe = Join-Path $relDir "dinodisk-slint.exe"
+    if (-not (Test-Path $appExe)) {
+        throw "Missing $appExe — run 'cargo build --release' in dinodisk-slint/ first."
+    }
+} else {
+    $relDir = if ($Target) { "src-tauri/target/$Target/release" } else { "src-tauri/target/release" }
+    $appExe = Join-Path $relDir "dinodisk.exe"
+    if (-not (Test-Path $appExe)) {
+        throw "Missing $appExe — run 'bun run tauri build' first."
+    }
 }
 
 # Build custom native Win32 setup stub (target arch) and host pack tool
