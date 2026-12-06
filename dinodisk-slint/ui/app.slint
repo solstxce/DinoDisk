@@ -136,63 +136,68 @@ component PillButton inherits Rectangle {
 
 component DinoScanner inherits Rectangle {
     in property <string> label: "Scanning disk…";
-    height: 46px;
-    border-radius: Theme.radius-sm;
-    background: Theme.surface-recessed;
-    border-width: 1px;
-    border-color: Theme.border;
+    in property <string> subtitle: "Indexing folders in parallel across CPU cores";
+    background: transparent;
 
-    property <float> phase: mod(animation-tick() / 1ms, 900.0) / 900.0;
-    property <float> bob: abs(sin(phase * 360deg)) * 3.0;
+    property <float> phase: mod(animation-tick() / 1ms, 950.0) / 950.0;
+    property <float> bob: abs(sin(phase * 360deg)) * 4.0;
 
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
+    VerticalLayout {
+        alignment: center;
         spacing: 14px;
-        alignment: start;
 
-        // Animated pixel-art Chrome Dino + scrolling disk sector pellets
+        // Centered stage with larger pixel-art Chrome Dino + scrolling disk blocks
         Rectangle {
-            width: 82px;
-            height: 32px;
-            y: (parent.height - self.height) / 2;
+            width: 220px;
+            height: 68px;
+            x: (parent.width - self.width) / 2;
             clip: true;
 
             // Ground hairline
             Rectangle {
                 x: 0px;
-                y: 29px;
-                width: 82px;
-                height: 1px;
+                y: 62px;
+                width: 220px;
+                height: 2px;
+                border-radius: 1px;
                 background: Theme.border-strong;
             }
 
-            // Scrolling disk-sector pellets moving into the Dino's mouth
+            // Scrolling mini disk-block pellets moving into the Dino's mouth
             Rectangle {
-                x: 28px + (1.0 - root.phase) * 50px;
-                y: 12px;
-                width: 6px;
-                height: 6px;
+                x: 64px + (1.0 - root.phase) * 146px;
+                y: 26px;
+                width: 10px;
+                height: 10px;
                 border-radius: 3px;
                 background: Theme.good;
-                opacity: root.phase > 0.85 ? (1.0 - root.phase) * 6.0 : 1.0;
+                opacity: root.phase > 0.86 ? (1.0 - root.phase) * 7.0 : 1.0;
             }
             Rectangle {
-                x: 28px + (1.0 - mod(root.phase + 0.5, 1.0)) * 50px;
-                y: 12px;
-                width: 6px;
-                height: 6px;
+                x: 64px + (1.0 - mod(root.phase + 0.33, 1.0)) * 146px;
+                y: 26px;
+                width: 10px;
+                height: 10px;
                 border-radius: 3px;
-                background: Theme.good.with-alpha(0.7);
-                opacity: mod(root.phase + 0.5, 1.0) > 0.85 ? (1.0 - mod(root.phase + 0.5, 1.0)) * 6.0 : 0.85;
+                background: Theme.good.with-alpha(0.75);
+                opacity: mod(root.phase + 0.33, 1.0) > 0.86 ? (1.0 - mod(root.phase + 0.33, 1.0)) * 7.0 : 0.85;
+            }
+            Rectangle {
+                x: 64px + (1.0 - mod(root.phase + 0.66, 1.0)) * 146px;
+                y: 26px;
+                width: 10px;
+                height: 10px;
+                border-radius: 3px;
+                background: Theme.good.with-alpha(0.5);
+                opacity: mod(root.phase + 0.66, 1.0) > 0.86 ? (1.0 - mod(root.phase + 0.66, 1.0)) * 7.0 : 0.7;
             }
 
-            // Pixel-art Chrome T-Rex silhouette (chomping & bobbing)
+            // Larger 54x54 pixel-art Chrome T-Rex silhouette
             Path {
-                x: 2px;
-                y: (3.0 - root.bob) * 1px;
-                width: 26px;
-                height: 26px;
+                x: 10px;
+                y: (6.0 - root.bob) * 1px;
+                width: 54px;
+                height: 54px;
                 viewbox-x: 0;
                 viewbox-y: 0;
                 viewbox-width: 24;
@@ -203,21 +208,29 @@ component DinoScanner inherits Rectangle {
 
             // Dino eye cutout
             Rectangle {
-                x: 16px;
-                y: (6.0 - root.bob) * 1px;
-                width: 2px;
-                height: 2px;
-                background: Theme.surface-recessed;
+                x: 40px;
+                y: (14.0 - root.bob) * 1px;
+                width: 4px;
+                height: 4px;
+                background: Theme.card;
             }
         }
 
         Text {
             text: root.label;
             font-family: Theme.font-family;
-            font-size: 12px;
-            font-weight: 500;
+            font-size: 14px;
+            font-weight: 600;
             color: Theme.text;
-            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: root.subtitle;
+            font-family: Theme.font-family;
+            font-size: 11.5px;
+            color: Theme.text-dim;
+            horizontal-alignment: center;
         }
     }
 }
@@ -1650,11 +1663,6 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Animated Chrome Dino Scanner Banner while scanning disk
-            if root.space-scanning: DinoScanner {
-                label: root.space-summary;
-            }
-
             // Visual Space Breakdown Chart (color-coded proportional bar + legend)
             if root.space-slices.length > 0: Rectangle {
                 border-radius: Theme.radius-card;
@@ -1745,7 +1753,34 @@ export component AppWindow inherits Window {
                     border-width: 1px;
                     border-color: Theme.border;
 
-                    ScrollView {
+                    // Centered animated Dino hero while scanning
+                    if root.space-scanning: DinoScanner {
+                        width: 100%;
+                        height: 100%;
+                        label: root.space-summary;
+                        subtitle: "Chomping through " + root.space-path + " in parallel…";
+                    }
+
+                    // Clean idle empty state before first drive is selected
+                    if !root.space-scanning && root.space-entries.length == 0: VerticalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        Text {
+                            text: "Select a drive above to analyze disk space";
+                            font-size: 13.5px;
+                            font-weight: 600;
+                            color: Theme.text-muted;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "Each volume is scanned once and cached in memory for instant folder drill-down.";
+                            font-size: 11.5px;
+                            color: Theme.text-dim;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    if !root.space-scanning && root.space-entries.length > 0: ScrollView {
                         VerticalLayout {
                             padding: 12px;
                             spacing: 6px;
