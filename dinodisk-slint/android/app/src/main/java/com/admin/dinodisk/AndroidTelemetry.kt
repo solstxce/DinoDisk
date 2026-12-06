@@ -342,4 +342,40 @@ object AndroidTelemetry {
     root.put("usbDevices", UsbSmartReader.scanUsbDevices(context))
     return root.toString()
   }
+
+  /**
+   * Lightweight HTTP GET using Android's built-in HttpURLConnection (zero Rust TLS/HTTP bloat).
+   * Used for on-demand Google Fonts downloading & disk caching.
+   */
+  @JvmStatic
+  fun fetchUrlBytes(urlStr: String, userAgent: String): ByteArray? {
+    return try {
+      val conn = java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection
+      conn.connectTimeout = 8000
+      conn.readTimeout = 10000
+      conn.instanceFollowRedirects = true
+      if (userAgent.isNotEmpty()) {
+        conn.setRequestProperty("User-Agent", userAgent)
+      }
+      if (conn.responseCode in 200..299) {
+        conn.inputStream.use { input ->
+          val out = java.io.ByteArrayOutputStream()
+          val buf = ByteArray(8192)
+          var total = 0
+          while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > 4 * 1024 * 1024) break
+            out.write(buf, 0, n)
+          }
+          out.toByteArray()
+        }
+      } else {
+        null
+      }
+    } catch (_: Throwable) {
+      null
+    }
+  }
 }

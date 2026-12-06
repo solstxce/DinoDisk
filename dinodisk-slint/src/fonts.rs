@@ -71,14 +71,49 @@ pub fn load_cached_blobs(family: &str) -> Vec<Vec<u8>> {
     out
 }
 
-/// Download `Regular (400)`, `Medium (500)`, and `SemiBold (600)` TTFs from Google Fonts and cache on disk.
+/// Download `Regular (400)` and `SemiBold (600)` TTFs from Google Fonts via Android HttpURLConnection and cache on disk.
 #[cfg(target_os = "android")]
 pub fn download_and_cache(family: &str) -> Result<Vec<Vec<u8>>, String> {
     let cached = load_cached_blobs(family);
     if !cached.is_empty() {
         return Ok(cached);
     }
-    Err("Online font download disabled on Android".into())
+
+    let encoded = family.trim().replace(' ', "+");
+    let url = format!("https://fonts.googleapis.com/css2?family={encoded}:wght@400;600");
+    let css_bytes = crate::android_storage::fetch_url_bytes(&url, "Mozilla/4.0")?;
+    let css = String::from_utf8(css_bytes).map_err(|e| e.to_string())?;
+
+    let mut ttf_urls: Vec<String> = Vec::new();
+    let mut rest = css.as_str();
+    while let Some(pos) = rest.find("url(") {
+        let after = &rest[pos + 4..];
+        let Some(end) = after.find(')') else { break };
+        let raw_url = after[..end].trim().trim_matches(|c| c == '\'' || c == '"');
+        if raw_url.starts_with("http") && raw_url.ends_with(".ttf") && !ttf_urls.iter().any(|u| u == raw_url) {
+            ttf_urls.push(raw_url.to_string());
+        }
+        rest = &after[end + 1..];
+    }
+    if ttf_urls.is_empty() {
+        return Err(format!("No TTF font URLs found for {family}"));
+    }
+
+    let dir = cache_dir_for(family);
+    let _ = fs::create_dir_all(&dir);
+    let mut blobs = Vec::new();
+    for (idx, ttf_url) in ttf_urls.into_iter().take(3).enumerate() {
+        if let Ok(buf) = crate::android_storage::fetch_url_bytes(&ttf_url, "Mozilla/4.0") {
+            if buf.len() > 1024 {
+                let _ = fs::write(dir.join(format!("weight_{idx}.ttf")), &buf);
+                blobs.push(buf);
+            }
+        }
+    }
+    if blobs.is_empty() {
+        return Err(format!("Failed downloading TTF files for {family}"));
+    }
+    Ok(blobs)
 }
 
 /// Download `Regular (400)`, `Medium (500)`, and `SemiBold (600)` TTFs from Google Fonts and cache on disk.

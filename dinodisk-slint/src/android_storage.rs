@@ -1536,3 +1536,52 @@ pub fn scan_android_storage() -> Vec<DiskInfo> {
 
     disks
 }
+
+/// Fetches raw bytes over HTTPS via Android's built-in HttpURLConnection (0 KB Rust TLS bloat).
+pub fn fetch_url_bytes(url: &str, user_agent: &str) -> Result<Vec<u8>, String> {
+    let ctx = ndk_context::android_context();
+    let vm_ptr = ctx.vm();
+    let context_ptr = ctx.context();
+    if vm_ptr.is_null() || context_ptr.is_null() {
+        return Err("Android JNI context unavailable".into());
+    }
+    let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.map_err(|e| e.to_string())?;
+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let context_obj = unsafe { JObject::from_raw(context_ptr.cast()) };
+
+    let class_loader = env
+        .call_method(&context_obj, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+        .and_then(|v| v.l())
+        .map_err(|e| e.to_string())?;
+    let class_name = env
+        .new_string("com.admin.dinodisk.AndroidTelemetry")
+        .map_err(|e| e.to_string())?;
+    let loaded_cls_obj = env
+        .call_method(
+            &class_loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::Object(&class_name)],
+        )
+        .and_then(|v| v.l())
+        .map_err(|e| e.to_string())?;
+    let cls = JClass::from(loaded_cls_obj);
+
+    let j_url = env.new_string(url).map_err(|e| e.to_string())?;
+    let j_ua = env.new_string(user_agent).map_err(|e| e.to_string())?;
+    let res = env
+        .call_static_method(
+            cls,
+            "fetchUrlBytes",
+            "(Ljava/lang/String;Ljava/lang/String;)[B",
+            &[JValue::Object(&j_url), JValue::Object(&j_ua)],
+        )
+        .and_then(|v| v.l())
+        .map_err(|e| e.to_string())?;
+
+    if res.is_null() {
+        return Err(format!("HTTP fetch returned null for {url}"));
+    }
+    let arr = jni::objects::JByteArray::from(res);
+    env.convert_byte_array(arr).map_err(|e| e.to_string())
+}

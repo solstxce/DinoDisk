@@ -291,3 +291,69 @@ jobs:
             dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.tar.zst
             dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.pkg.tar.zst
             dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.deb
+
+  build-android:
+    needs: create-release
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Rust toolchain (Android arm64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./dinodisk-slint -> target"
+          key: release-android-arm64
+
+      - name: Build pure-Rust Slint Android .so & APK
+        shell: bash
+        run: |
+          VERSION=$(grep '^version' dinodisk-slint/Cargo.toml | head -n1 | cut -d'"' -f2)
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN/aarch64-linux-android24-clang"
+          export CC_aarch64_linux_android="$TOOLCHAIN/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$TOOLCHAIN/llvm-ar"
+
+          cd dinodisk-slint
+          cargo build --target aarch64-linux-android --lib --profile release-android
+
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release-android/libdinodisk_slint.so android/app/src/main/jniLibs/arm64-v8a/
+          cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" android/app/src/main/jniLibs/arm64-v8a/
+
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+          OUT_DIR="../target/android-bundle"
+          mkdir -p "$OUT_DIR"
+          APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          cp "$APK_SRC" "$OUT_DIR/DinoDisk_${VERSION}_android-arm64.apk"
+          ls -lh "$OUT_DIR/DinoDisk_${VERSION}_android-arm64.apk"
+
+      - name: Upload Android APK to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: false
+          files: dinodisk-slint/target/android-bundle/*.apk
+
+      - name: Upload Android APK Artifact (manual runs)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dinodisk-android-arm64
+          path: dinodisk-slint/target/android-bundle/*.apk

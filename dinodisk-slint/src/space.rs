@@ -3,6 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+#[cfg(not(target_os = "android"))]
 use sysinfo::Disks;
 
 static CANCEL_SCAN: AtomicBool = AtomicBool::new(false);
@@ -400,6 +401,8 @@ fn scan_node(
     };
 
     let entries: Vec<_> = rd.filter_map(|e| e.ok()).collect();
+    let leaf_bytes = AtomicU64::new(0);
+    let leaf_files = AtomicU64::new(0);
     let mut children: Vec<SpaceNode> = entries
         .par_iter()
         .filter_map(|entry| {
@@ -415,13 +418,21 @@ fn scan_node(
             if should_skip_meta(&meta) {
                 return None;
             }
-            let child_name = entry.file_name().to_string_lossy().to_string();
             if ft.is_dir() {
+                let child_name = entry.file_name().to_string_lossy().to_string();
                 Some(scan_node(&p, child_name, depth + 1, files_acc, bytes_acc))
             } else if ft.is_file() {
                 let sz = meta.len();
                 files_acc.fetch_add(1, Ordering::Relaxed);
                 bytes_acc.fetch_add(sz, Ordering::Relaxed);
+                // Keep memory lean: past depth 3, aggregate small leaf files into parent totals
+                // instead of allocating hundreds of thousands of heap Strings.
+                if depth >= 4 && sz < 1_048_576 {
+                    leaf_bytes.fetch_add(sz, Ordering::Relaxed);
+                    leaf_files.fetch_add(1, Ordering::Relaxed);
+                    return None;
+                }
+                let child_name = entry.file_name().to_string_lossy().to_string();
                 Some(SpaceNode {
                     name: child_name,
                     path: p.to_string_lossy().to_string(),
@@ -437,12 +448,15 @@ fn scan_node(
         .collect();
 
     children.sort_by(|a, b| b.size.cmp(&a.size));
-    let size: u64 = children.iter().map(|c| c.size).sum();
-    let file_count: u64 = children.iter().map(|c| c.file_count).sum();
+    let size: u64 = children.iter().map(|c| c.size).sum::<u64>() + leaf_bytes.load(Ordering::Relaxed);
+    let file_count: u64 =
+        children.iter().map(|c| c.file_count).sum::<u64>() + leaf_files.load(Ordering::Relaxed);
 
-    // Keep memory lean on deep leaf directories by keeping top 200 entries per folder
-    if depth >= 4 && children.len() > 200 {
-        children.truncate(200);
+    // Keep memory lean on deep directories by retaining only the top entries per folder
+    let max_keep = if depth >= 4 { 64 } else if depth >= 2 { 150 } else { usize::MAX };
+    if children.len() > max_keep {
+        children.truncate(max_keep);
+        children.shrink_to_fit();
     }
 
     SpaceNode {

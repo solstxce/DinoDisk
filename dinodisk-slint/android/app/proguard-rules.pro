@@ -6,6 +6,7 @@
     public static java.lang.String listVolumesJson(android.content.Context);
     public static java.lang.String getSafeInsetsDp(android.content.Context);
     public static boolean ensureStoragePermission(android.content.Context);
+    public static byte[] fetchUrlBytes(java.lang.String, java.lang.String);
 }
 -keep class com.admin.dinodisk.UsbSmartReader {
     public static java.lang.String runSelfTest(android.content.Context, java.lang.String, java.lang.String);
