@@ -179,7 +179,7 @@ pub fn list_volumes() -> Vec<VolumeInfo> {
                 continue;
             };
             if seen_mounts.insert(mapped_mount.clone()) {
-                if let Some((total, avail)) = statvfs_bytes(&mapped_mount) {
+                if let Some((total, used, _avail)) = crate::android_storage::statvfs_bytes(&mapped_mount) {
                     if total > 0 {
                         externals.push(VolumeInfo {
                             name: friendly_volume_name(dev, &mapped_mount),
@@ -191,7 +191,7 @@ pub fn list_volumes() -> Vec<VolumeInfo> {
                                 fs_raw.to_string()
                             },
                             total_bytes: total,
-                            used_bytes: total.saturating_sub(avail),
+                            used_bytes: used,
                         });
                     }
                 }

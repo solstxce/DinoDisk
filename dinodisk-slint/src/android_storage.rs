@@ -608,7 +608,7 @@ fn read_trimmed(path: impl AsRef<Path>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn statvfs_bytes(path: &str) -> Option<(u64, u64, u64)> {
+pub fn statvfs_bytes(path: &str) -> Option<(u64, u64, u64)> {
     let c_path = CString::new(path).ok()?;
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
     let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
