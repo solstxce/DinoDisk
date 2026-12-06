@@ -362,6 +362,55 @@ pub fn ensure_storage_permission() -> bool {
     result.unwrap_or(true)
 }
 
+/// Returns `true` when Android Battery Saver (`PowerManager.isPowerSaveMode`) is active.
+pub fn is_battery_saver_on() -> bool {
+    let result = (|| -> Option<bool> {
+        let ctx = ndk_context::android_context();
+        let vm_ptr = ctx.vm();
+        let context_ptr = ctx.context();
+        if vm_ptr.is_null() || context_ptr.is_null() {
+            return None;
+        }
+        let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.ok()?;
+        let mut env = vm.attach_current_thread().ok()?;
+        let context_obj = unsafe { JObject::from_raw(context_ptr.cast()) };
+
+        let class_loader = env
+            .call_method(&context_obj, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        let class_name = env
+            .new_string("com.admin.dinodisk.AndroidTelemetry")
+            .ok()?;
+        let loaded_cls_obj = env
+            .call_method(
+                &class_loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[JValue::Object(&class_name)],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+
+        let telemetry_cls: JClass = loaded_cls_obj.into();
+        let active = env
+            .call_static_method(
+                telemetry_cls,
+                "isPowerSaveMode",
+                "(Landroid/content/Context;)Z",
+                &[JValue::Object(&context_obj)],
+            )
+            .ok()?
+            .z()
+            .ok()?;
+        std::mem::forget(context_obj);
+        Some(active)
+    })();
+    result.unwrap_or(false)
+}
+
 /// Lists mounted Internal + External SD / USB OTG volumes directly via Android StorageManager
 /// and `getExternalFilesDirs(null)` so external USB drives accessible in File Manager always show up.
 pub fn list_android_volumes() -> Vec<(String, String, bool, u64, u64)> {

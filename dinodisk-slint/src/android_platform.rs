@@ -17,6 +17,9 @@ const WINDOW_FORMAT_RGBA_8888: i32 = 1;
 const WINDOW_FORMAT_RGBX_8888: i32 = 2;
 const WINDOW_FORMAT_RGB_565: i32 = 4;
 
+/// Tracks whether the Android activity is currently paused/backgrounded.
+pub static APP_IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
+
 #[repr(C)]
 struct ANativeWindowBuffer {
     width: i32,
@@ -74,9 +77,6 @@ pub struct AndroidSoftwarePlatform {
     start_time: Instant,
     window: RefCell<Option<Rc<MinimalSoftwareWindow>>>,
     scale_factor: Cell<f32>,
-    backbuf_rgb565: RefCell<Vec<Rgb565Pixel>>,
-    backbuf_size: Cell<(usize, usize)>,
-    force_full_repaint: Cell<bool>,
     shared: Arc<SharedQueue>,
 }
 
@@ -90,9 +90,6 @@ impl AndroidSoftwarePlatform {
             start_time: Instant::now(),
             window: RefCell::new(None),
             scale_factor: Cell::new(scale),
-            backbuf_rgb565: RefCell::new(Vec::new()),
-            backbuf_size: Cell::new((0, 0)),
-            force_full_repaint: Cell::new(true),
             shared: Arc::new(SharedQueue {
                 events: Mutex::new(VecDeque::new()),
                 quit: AtomicBool::new(false),
@@ -112,7 +109,6 @@ impl AndroidSoftwarePlatform {
                 ANativeWindow_setBuffersGeometry(nw.ptr().as_ptr().cast(), w, h, WINDOW_FORMAT_RGB_565);
             }
             win.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
-            self.force_full_repaint.set(true);
             win.set_size(PhysicalSize::new(w as u32, h as u32));
             win.request_redraw();
         }
@@ -132,43 +128,17 @@ impl AndroidSoftwarePlatform {
                 reserved: [0; 6],
             };
             let nw_ptr = nw.ptr().as_ptr().cast();
+            // Zero-copy direct render into SurfaceFlinger's ANativeWindow buffer:
+            // eliminates the 5.2 MB duplicate CPU backbuffer and avoids all memcpy overhead.
             let lock_res = unsafe { ANativeWindow_lock(nw_ptr, &mut buf, std::ptr::null_mut()) };
             if lock_res == 0 && !buf.bits.is_null() && buf.stride > 0 && buf.height > 0 {
-                let bw = buf.width as usize;
-                let bh = buf.height as usize;
                 let stride = buf.stride as usize;
-                let total_pixels = stride.saturating_mul(bh);
+                let total_pixels = stride.saturating_mul(buf.height as usize);
                 if buf.format == WINDOW_FORMAT_RGB_565 {
-                    let mut back = self.backbuf_rgb565.borrow_mut();
-                    let needed = bw.saturating_mul(bh);
-                    let reallocated =
-                        back.len() != needed || self.backbuf_size.get() != (bw, bh);
-                    if reallocated {
-                        back.resize(needed, Rgb565Pixel(0));
-                        self.backbuf_size.set((bw, bh));
-                    }
-                    // Force a 100% full-screen repaint after lock/unlock, resume, or buffer realloc;
-                    // otherwise use ReusedBuffer dirty-region incremental rendering for 120 Hz smoothness.
-                    if self.force_full_repaint.replace(false) || reallocated {
-                        renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
-                        renderer.render(&mut back, bw);
-                        renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
-                    } else {
-                        renderer.render(&mut back, bw);
-                    }
                     let dst = unsafe {
                         std::slice::from_raw_parts_mut(buf.bits as *mut Rgb565Pixel, total_pixels)
                     };
-                    if stride == bw {
-                        dst[..needed].copy_from_slice(&back);
-                    } else {
-                        for row in 0..bh {
-                            let src_off = row * bw;
-                            let dst_off = row * stride;
-                            dst[dst_off..dst_off + bw]
-                                .copy_from_slice(&back[src_off..src_off + bw]);
-                        }
-                    }
+                    renderer.render(dst, stride);
                 } else if buf.format == WINDOW_FORMAT_RGBA_8888
                     || buf.format == WINDOW_FORMAT_RGBX_8888
                 {
@@ -228,7 +198,7 @@ impl AndroidSoftwarePlatform {
 
 impl Platform for AndroidSoftwarePlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
-        let win = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+        let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         self.sync_window_geometry(&win);
         *self.window.borrow_mut() = Some(win.clone());
         Ok(win)
@@ -294,19 +264,19 @@ impl Platform for AndroidSoftwarePlatform {
                         }
                     }
                     MainEvent::Resume { .. } | MainEvent::GainedFocus => {
-                        self.force_full_repaint.set(true);
+                        APP_IN_BACKGROUND.store(false, Ordering::Relaxed);
                         if let Some(win) = self.window.borrow().as_ref() {
                             win.request_redraw();
                         }
                     }
+                    MainEvent::Pause => {
+                        APP_IN_BACKGROUND.store(true, Ordering::Relaxed);
+                        crate::purge_android_heap();
+                    }
                     MainEvent::TerminateWindow { .. } => {
+                        APP_IN_BACKGROUND.store(true, Ordering::Relaxed);
                         has_window = false;
-                        self.force_full_repaint.set(true);
-                        // Free backbuffer immediately when backgrounded so idle RAM stays minimal
-                        let mut back = self.backbuf_rgb565.borrow_mut();
-                        back.clear();
-                        back.shrink_to_fit();
-                        self.backbuf_size.set((0, 0));
+                        crate::purge_android_heap();
                     }
                     MainEvent::InputAvailable => {
                         if let Some(win) = self.window.borrow().as_ref() {
