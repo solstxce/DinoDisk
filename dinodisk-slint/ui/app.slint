@@ -588,6 +588,8 @@ export component AppWindow inherits Window {
     in-out property <string> sunburst-center-title: "";
     in-out property <string> sunburst-center-size: "";
     in-out property <string> sunburst-center-pct: "";
+    in-out property <float> sunburst-reveal: 1.0;
+    animate sunburst-reveal { duration: 240ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
     in-out property <string> space-path: "";
     in-out property <string> space-summary: "Select a drive to analyze disk usage";
     in-out property <bool> space-scanning: false;
@@ -1737,45 +1739,106 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Interactive 248x248 multi-ring Sunburst canvas
-                        Rectangle {
+                        // Interactive 248x248 multi-ring Sunburst canvas with smooth zoom-fade transition
+                        sb-canvas := Rectangle {
                             width: 248px;
                             height: 248px;
                             x: (parent.width - self.width) / 2;
 
-                            // Subtle track ring while building
-                            Path {
-                                width: 100%;
-                                height: 100%;
-                                viewbox-x: 0;
-                                viewbox-y: 0;
-                                viewbox-width: 280;
-                                viewbox-height: 280;
-                                commands: "M 140 48 A 92 92 0 1 1 139.9 48 Z";
-                                stroke: Theme.surface-recessed;
-                                stroke-width: 34px;
+                            property <float> dino-phase: mod(animation-tick() / 1ms, 850.0) / 850.0;
+                            property <float> dino-bob: abs(sin(dino-phase * 360deg)) * 3.0;
+
+                            // Smoothly animated Sunburst rings container
+                            Rectangle {
+                                width: 248px * (0.86 + 0.14 * root.sunburst-reveal);
+                                height: 248px * (0.86 + 0.14 * root.sunburst-reveal);
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                opacity: 0.3 + 0.7 * root.sunburst-reveal;
+
+                                // Subtle track ring while building
+                                Path {
+                                    width: 100%;
+                                    height: 100%;
+                                    viewbox-x: 0;
+                                    viewbox-y: 0;
+                                    viewbox-width: 280;
+                                    viewbox-height: 280;
+                                    commands: "M 140 48 A 92 92 0 1 1 139.9 48 Z";
+                                    stroke: Theme.surface-recessed;
+                                    stroke-width: 34px;
+                                }
+
+                                for w in root.sunburst-wedges: Path {
+                                    width: 100%;
+                                    height: 100%;
+                                    viewbox-x: 0;
+                                    viewbox-y: 0;
+                                    viewbox-width: 280;
+                                    viewbox-height: 280;
+                                    commands: w.path-cmd;
+                                    fill: w.color;
+                                }
                             }
 
-                            for w in root.sunburst-wedges: Path {
-                                width: 100%;
-                                height: 100%;
-                                viewbox-x: 0;
-                                viewbox-y: 0;
-                                viewbox-width: 280;
-                                viewbox-height: 280;
-                                commands: w.path-cmd;
-                                fill: w.color;
-                            }
-
-                            // Center hub readout (hovered wedge or folder total)
+                            // Center hub: animated Chrome Dino while scanning, or hovered/total readout
                             VerticalLayout {
-                                width: 96px;
+                                width: 92px;
                                 x: (parent.width - self.width) / 2;
                                 alignment: center;
                                 spacing: 2px;
+
+                                if root.space-scanning: Rectangle {
+                                    width: 64px;
+                                    height: 30px;
+                                    x: (parent.width - self.width) / 2;
+                                    clip: true;
+
+                                    // Mini scrolling disk pellets entering Dino's mouth
+                                    Rectangle {
+                                        x: 26px + (1.0 - sb-canvas.dino-phase) * 34px;
+                                        y: 12px;
+                                        width: 5px;
+                                        height: 5px;
+                                        border-radius: 2.5px;
+                                        background: Theme.good;
+                                        opacity: sb-canvas.dino-phase > 0.85 ? (1.0 - sb-canvas.dino-phase) * 6.0 : 1.0;
+                                    }
+                                    Rectangle {
+                                        x: 26px + (1.0 - mod(sb-canvas.dino-phase + 0.5, 1.0)) * 34px;
+                                        y: 12px;
+                                        width: 5px;
+                                        height: 5px;
+                                        border-radius: 2.5px;
+                                        background: Theme.good.with-alpha(0.65);
+                                        opacity: mod(sb-canvas.dino-phase + 0.5, 1.0) > 0.85 ? (1.0 - mod(sb-canvas.dino-phase + 0.5, 1.0)) * 6.0 : 0.8;
+                                    }
+
+                                    // Center Chrome Dino silhouette
+                                    Path {
+                                        x: 2px;
+                                        y: (4.0 - sb-canvas.dino-bob) * 1px;
+                                        width: 24px;
+                                        height: 24px;
+                                        viewbox-x: 0;
+                                        viewbox-y: 0;
+                                        viewbox-width: 24;
+                                        viewbox-height: 24;
+                                        fill: Theme.good;
+                                        commands: "M 11 2 L 21 2 L 21 4 L 22 4 L 22 9 L 17 9 L 17 11 L 20 11 L 20 12 L 15 12 L 15 14 L 18 14 L 18 16 L 17 16 L 17 15 L 15 15 L 15 18 L 13 18 L 13 20 L 12 20 L 12 22 L 14 22 L 14 23 L 10 23 L 10 19 L 8 19 L 8 22 L 10 22 L 10 23 L 6 23 L 6 18 L 4 18 L 4 16 L 2 16 L 2 11 L 4 11 L 4 13 L 6 13 L 6 12 L 8 12 L 8 10 L 10 10 L 10 4 L 11 4 Z";
+                                    }
+                                    Rectangle {
+                                        x: 15px;
+                                        y: (8.0 - sb-canvas.dino-bob) * 1px;
+                                        width: 2px;
+                                        height: 2px;
+                                        background: Theme.card;
+                                    }
+                                }
+
                                 Text {
                                     text: root.sunburst-center-size;
-                                    font-size: 14px;
+                                    font-size: root.space-scanning ? 12px : 14px;
                                     font-weight: 600;
                                     color: Theme.text;
                                     horizontal-alignment: center;
@@ -1783,13 +1846,13 @@ export component AppWindow inherits Window {
                                 }
                                 Text {
                                     text: root.sunburst-center-title;
-                                    font-size: 10px;
+                                    font-size: 9.5px;
                                     font-weight: 500;
                                     color: Theme.text-muted;
                                     horizontal-alignment: center;
                                     overflow: elide;
                                 }
-                                if root.sunburst-center-pct != "": Text {
+                                if !root.space-scanning && root.sunburst-center-pct != "": Text {
                                     text: root.sunburst-center-pct;
                                     font-size: 10px;
                                     font-weight: 600;

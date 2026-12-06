@@ -738,6 +738,16 @@ fn build_sunburst(node: &space::SpaceNode) -> (Vec<SunburstWedge>, Vec<WedgeMeta
     (wedges, metas)
 }
 
+fn trigger_sunburst_anim(ui: &AppWindow) {
+    ui.set_sunburst_reveal(0.0);
+    let ui_w = ui.as_weak();
+    Timer::single_shot(Duration::from_millis(16), move || {
+        if let Some(ui) = ui_w.upgrade() {
+            ui.set_sunburst_reveal(1.0);
+        }
+    });
+}
+
 fn render_space_node(ui: &AppWindow, st: &mut AppState, node: &space::SpaceNode, note: Option<&str>) {
     ui.set_space_path(node.path.clone().into());
     let total = node.size;
@@ -1303,6 +1313,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 s.cur_space_path = Some(node.path.clone());
                 if let Some(ui) = ui_weak.upgrade() {
                     render_space_node(&ui, &mut s, &node, None);
+                    trigger_sunburst_anim(&ui);
                 }
             }
         });
@@ -1366,6 +1377,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     s.cur_space_path = Some(node.path.clone());
                     if let Some(ui) = ui_weak.upgrade() {
                         render_space_node(&ui, &mut s, &node, None);
+                        trigger_sunburst_anim(&ui);
                     }
                 }
             }
@@ -1392,6 +1404,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     s.cur_space_path = Some(node.path.clone());
                     if let Some(ui) = ui_weak.upgrade() {
                         render_space_node(&ui, &mut s, &node, None);
+                        trigger_sunburst_anim(&ui);
                     }
                 }
             }
