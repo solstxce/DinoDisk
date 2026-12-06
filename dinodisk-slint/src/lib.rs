@@ -1,4 +1,6 @@
 #[cfg(target_os = "android")]
+mod android_platform;
+#[cfg(target_os = "android")]
 pub mod android_storage;
 mod fonts;
 mod smart;
@@ -887,7 +889,7 @@ fn spawn_space_scan(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>
     let st_prog = Arc::clone(&state);
     std::thread::spawn(move || {
         let t0 = std::time::Instant::now();
-        let (mut root, canceled) = space::scan_tree(&dir, move |files, bytes, mut partial| {
+        let (root, canceled) = space::scan_tree(&dir, move |files, bytes, mut partial| {
             let ui_w = ui_prog.clone();
             let st_w = Arc::clone(&st_prog);
             let m_name = mount_prog.clone();
@@ -1859,26 +1861,8 @@ pub extern "system" fn Java_com_admin_dinodisk_MainActivity_nativeOnTrimMemory(
 }
 
 #[cfg(target_os = "android")]
-#[export_name = "_ZNSt6__ndk113__hash_memoryEPKvm"]
-pub unsafe extern "C" fn libcxx_hash_memory(ptr: *const u8, len: usize) -> usize {
-    // Compatibility shim for prebuilt Skia compiled with LLVM libc++ 20+ (NDK r29)
-    // when linking against NDK r27/r28 libc++_shared.so.
-    let slice = if ptr.is_null() || len == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(ptr, len)
-    };
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in slice {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h as usize
-}
-
-#[cfg(target_os = "android")]
 #[no_mangle]
-fn android_main(app: slint::android::AndroidApp) {
+fn android_main(app: android_activity::AndroidApp) {
     // Cap Rayon worker threads on mobile to save thread stack & allocator overhead
     let _ = rayon::ThreadPoolBuilder::new().num_threads(2).build_global();
 
@@ -1899,6 +1883,7 @@ fn android_main(app: slint::android::AndroidApp) {
     if let Some(p) = app.internal_data_path() {
         smart::set_android_data_dir(p);
     }
-    slint::android::init(app).expect("Failed to initialize Slint Android backend");
+    slint::platform::set_platform(Box::new(android_platform::AndroidSoftwarePlatform::new(app)))
+        .expect("Failed to initialize pure-Rust Slint Android software platform");
     let _ = run_app();
 }

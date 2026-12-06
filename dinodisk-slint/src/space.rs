@@ -99,6 +99,7 @@ fn is_primary_disk_volume(mount: &str, removable: bool) -> bool {
     }
 }
 
+#[allow(unused_variables)]
 fn friendly_volume_name(raw_name: &str, mount: &str) -> String {
     #[cfg(target_os = "android")]
     {

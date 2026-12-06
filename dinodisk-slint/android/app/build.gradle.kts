@@ -71,5 +71,5 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.15.0")
+    // Pure Android SDK only — zero AndroidX/Kotlin-stdlib bloat
 }

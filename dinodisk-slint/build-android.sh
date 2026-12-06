@@ -15,8 +15,8 @@ cd "$SCRIPT_DIR"
 rustup run 1.97.1 cargo build --target aarch64-linux-android --lib --profile release-android
 
 mkdir -p android/app/src/main/jniLibs/arm64-v8a
+rm -f android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
 cp target/aarch64-linux-android/release-android/libdinodisk_slint.so android/app/src/main/jniLibs/arm64-v8a/
-cp "$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" android/app/src/main/jniLibs/arm64-v8a/
 
 cd android
 ./gradlew assembleRelease
