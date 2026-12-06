@@ -718,17 +718,6 @@ export default function App() {
       </div>
       )}
 
-      {/* Footer (desktop only — hidden on mobile so it never sticks while scrolling) */}
-      <footer className="hidden h-8 shrink-0 items-center justify-between border-t border-border/80 bg-card/20 px-5 text-[11px] text-muted-foreground md:flex">
-        <span className="tabular-nums">
-          {disks.length} drive{disks.length === 1 ? "" : "s"} · data via smartctl
-          {version ? ` (${version})` : ""}
-        </span>
-        <span>
-          Press F11 for fullscreen · Attribute detail &amp; self-tests may require admin
-        </span>
-      </footer>
-
       {/* Settings Page / Drawer */}
       <SettingsDrawer
         open={settingsOpen}
