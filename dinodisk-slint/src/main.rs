@@ -166,21 +166,15 @@ fn build_spark_paths(samples: &[smart::TempSample], fallback: Option<f64>) -> (S
 }
 
 fn build_arc_path(cx: f64, cy: f64, r: f64, start_deg: f64, end_deg: f64) -> String {
-    let steps = 40;
-    let mut path = String::new();
-    for i in 0..=steps {
-        let t = i as f64 / steps as f64;
-        let deg = start_deg + (end_deg - start_deg) * t;
-        let rad = deg.to_radians();
-        let x = cx + r * rad.cos();
-        let y = cy + r * rad.sin();
-        if i == 0 {
-            path.push_str(&format!("M {:.1} {:.1}", x, y));
-        } else {
-            path.push_str(&format!(" L {:.1} {:.1}", x, y));
-        }
-    }
-    path
+    let sweep = (end_deg - start_deg).clamp(0.5, 359.5);
+    let s_rad = start_deg.to_radians();
+    let e_rad = (start_deg + sweep).to_radians();
+    let x1 = cx + r * s_rad.cos();
+    let y1 = cy + r * s_rad.sin();
+    let x2 = cx + r * e_rad.cos();
+    let y2 = cy + r * e_rad.sin();
+    let large_arc = if sweep > 180.0 { 1 } else { 0 };
+    format!("M {x1:.3} {y1:.3} A {r:.3} {r:.3} 0 {large_arc} 1 {x2:.3} {y2:.3}")
 }
 
 fn to_drive_item(d: &smart::DiskInfo, samples: &[smart::TempSample]) -> DriveItem {
@@ -623,29 +617,21 @@ const SLICE_COLORS: &[(u8, u8, u8)] = &[
 ];
 
 fn build_annular_wedge(cx: f64, cy: f64, r0: f64, r1: f64, start_deg: f64, end_deg: f64) -> String {
-    let sweep = (end_deg - start_deg).max(0.5);
-    let steps = ((sweep / 5.0).ceil() as usize).clamp(3, 72);
-    let mut cmd = String::new();
-    for i in 0..=steps {
-        let deg = start_deg + sweep * (i as f64 / steps as f64);
-        let rad = deg.to_radians();
-        let x = cx + r1 * rad.cos();
-        let y = cy + r1 * rad.sin();
-        if i == 0 {
-            cmd.push_str(&format!("M {:.1} {:.1}", x, y));
-        } else {
-            cmd.push_str(&format!(" L {:.1} {:.1}", x, y));
-        }
-    }
-    for i in (0..=steps).rev() {
-        let deg = start_deg + sweep * (i as f64 / steps as f64);
-        let rad = deg.to_radians();
-        let x = cx + r0 * rad.cos();
-        let y = cy + r0 * rad.sin();
-        cmd.push_str(&format!(" L {:.1} {:.1}", x, y));
-    }
-    cmd.push_str(" Z");
-    cmd
+    let sweep = (end_deg - start_deg).clamp(0.5, 359.5);
+    let s_rad = start_deg.to_radians();
+    let e_rad = (start_deg + sweep).to_radians();
+    let x1_out = cx + r1 * s_rad.cos();
+    let y1_out = cy + r1 * s_rad.sin();
+    let x2_out = cx + r1 * e_rad.cos();
+    let y2_out = cy + r1 * e_rad.sin();
+    let x2_in = cx + r0 * e_rad.cos();
+    let y2_in = cy + r0 * e_rad.sin();
+    let x1_in = cx + r0 * s_rad.cos();
+    let y1_in = cy + r0 * s_rad.sin();
+    let large_arc = if sweep > 180.0 { 1 } else { 0 };
+    format!(
+        "M {x1_out:.3} {y1_out:.3} A {r1:.3} {r1:.3} 0 {large_arc} 1 {x2_out:.3} {y2_out:.3} L {x2_in:.3} {y2_in:.3} A {r0:.3} {r0:.3} 0 {large_arc} 0 {x1_in:.3} {y1_in:.3} Z"
+    )
 }
 
 fn lighten(c: (u8, u8, u8), amt: f32) -> (u8, u8, u8) {
