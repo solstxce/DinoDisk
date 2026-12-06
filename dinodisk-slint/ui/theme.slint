@@ -1,0 +1,32 @@
+export global Theme {
+    in-out property <bool> is-dark: true;
+    in-out property <string> theme-name: "Graphite";
+
+    // Core Graphite Dark defaults (exact match to DinoDisk React+Tauri)
+    in-out property <color> bg: #141416;
+    in-out property <color> topbar: #161618;
+    in-out property <color> sidebar: #161619;
+    in-out property <color> card: #1c1c1f;
+    in-out property <color> card-hover: #222226;
+    in-out property <color> card-selected: #202024;
+    in-out property <color> surface-recessed: #121214;
+    in-out property <color> border: #28282d;
+    in-out property <color> border-strong: #36363d;
+
+    in-out property <color> text: #f4f4f5;
+    in-out property <color> text-muted: #9898a3;
+    in-out property <color> text-dim: #6e6e78;
+
+    in-out property <color> primary: #e4e4e7;
+    in-out property <color> primary-fg: #141416;
+
+    in-out property <color> good: #10b981;
+    in-out property <color> good-soft: #10b98122;
+    in-out property <color> warn: #f59e0b;
+    in-out property <color> warn-soft: #f59e0b22;
+    in-out property <color> crit: #ef4444;
+    in-out property <color> crit-soft: #ef444422;
+
+    in-out property <length> radius-card: 10px;
+    in-out property <length> radius-sm: 6px;
+}

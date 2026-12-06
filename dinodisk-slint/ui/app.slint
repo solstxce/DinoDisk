@@ -1,0 +1,1873 @@
+import "./assets/Montserrat-Regular.ttf";
+import "./assets/Montserrat-Medium.ttf";
+import "./assets/Montserrat-SemiBold.ttf";
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+export { Theme }
+
+export struct DriveItem {
+    id: string,
+    model: string,
+    family: string,
+    device: string,
+    serial: string,
+    firmware: string,
+    protocol: string,
+    media-label: string,
+    capacity-label: string,
+    temp-label: string,
+    temp-level: int, // 0=unknown, 1=good, 2=warn, 3=crit
+    status: string,  // "good" | "warning" | "critical" | "unknown"
+    status-label: string,
+    sub-badge: string,
+    power-on-label: string,
+    power-cycles-label: string,
+    smart-label: string,
+    attr-count: int,
+    has-nvme: bool,
+    spark-line: string,
+    spark-area: string,
+    reallocated: string,
+    pending: string,
+    uncorrectable: string,
+    crc-errors: string,
+    nvme-wear: string,
+    nvme-spare: string,
+    nvme-written: string,
+    nvme-read: string,
+    nvme-media-errors: string,
+    nvme-critical: string,
+}
+
+export struct AttrRow {
+    id: string,
+    name: string,
+    value: string,
+    worst: string,
+    thresh: string,
+    raw: string,
+    severity: int, // 0=ok, 1=warn, 2=crit
+}
+
+export struct VolumeItem {
+    name: string,
+    mount: string,
+    fs: string,
+    used-label: string,
+    total-label: string,
+    percent: float,
+}
+
+export struct SpaceEntry {
+    name: string,
+    path: string,
+    size-label: string,
+    share-pct: float,
+    is-dir: bool,
+    file-count: string,
+    bar-color: color,
+}
+
+export struct SpaceSlice {
+    name: string,
+    size-label: string,
+    pct-label: string,
+    share: float,
+    color: color,
+}
+
+export struct StagedItem {
+    name: string,
+    path: string,
+    size-label: string,
+    is-dir: bool,
+}
+
+component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 30px;
+    border-radius: Theme.radius-sm;
+    background: danger ? (ta.has-hover ? Theme.crit.brighter(0.1) : Theme.crit)
+        : primary ? (ta.has-hover ? Theme.primary.brighter(0.08) : Theme.primary)
+        : active ? Theme.card-hover
+        : ta.has-hover ? Theme.card-hover : Theme.card;
+    border-width: (primary || danger) ? 0px : 1px;
+    border-color: active ? Theme.border-strong : Theme.border;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-family: "Montserrat";
+            font-size: 12px;
+            font-weight: (primary || danger || active) ? 600 : 500;
+            color: danger ? #ffffff : primary ? Theme.primary-fg : active ? Theme.text : Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component StatusBadge inherits Rectangle {
+    in property <string> label;
+    in property <int> level; // 1=good, 2=warn, 3=crit, 0=muted
+
+    height: 24px;
+    border-radius: 12px;
+    background: level == 1 ? Theme.good-soft
+        : level == 2 ? Theme.warn-soft
+        : level == 3 ? Theme.crit-soft
+        : Theme.surface-recessed;
+    border-width: 1px;
+    border-color: level == 1 ? Theme.good.with-alpha(0.35)
+        : level == 2 ? Theme.warn.with-alpha(0.4)
+        : level == 3 ? Theme.crit.with-alpha(0.4)
+        : Theme.border;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: center;
+
+        Rectangle {
+            width: 6px;
+            height: 6px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3px;
+            background: level == 1 ? Theme.good
+                : level == 2 ? Theme.warn
+                : level == 3 ? Theme.crit
+                : Theme.text-dim;
+        }
+
+        Text {
+            text: root.label;
+            font-family: "Montserrat";
+            font-size: 11px;
+            font-weight: 600;
+            color: level == 1 ? Theme.good
+                : level == 2 ? Theme.warn
+                : level == 3 ? Theme.crit
+                : Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component KpiCard inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    in property <string> subtitle;
+    in property <color> value-color: Theme.text;
+    in property <color> badge-color: Theme.good;
+    in property <string> badge-text: "";
+
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+    min-height: 98px;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text {
+                text: root.title;
+                font-family: "Montserrat";
+                font-size: 11.5px;
+                font-weight: 500;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            if badge-text != "": Rectangle {
+                height: 22px;
+                min-width: 24px;
+                border-radius: 6px;
+                background: badge-color.with-alpha(0.14);
+                border-width: 1px;
+                border-color: badge-color.with-alpha(0.35);
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    Text {
+                        text: root.badge-text;
+                        font-family: "Montserrat";
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        color: root.badge-color;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: root.value;
+            font-family: "Montserrat";
+            font-size: 22px;
+            font-weight: 600;
+            color: root.value-color;
+        }
+
+        Text {
+            text: root.subtitle;
+            font-family: "Montserrat";
+            font-size: 11px;
+            font-weight: 400;
+            color: Theme.text-dim;
+            overflow: elide;
+        }
+    }
+}
+
+component DriveCard inherits Rectangle {
+    in property <DriveItem> drive;
+    in property <bool> selected: false;
+    callback clicked();
+
+    border-radius: Theme.radius-card;
+    background: selected ? Theme.card-selected : (ta.has-hover ? Theme.card-hover : Theme.card);
+    border-width: 1px;
+    border-color: selected ? Theme.border-strong : Theme.border;
+    height: 118px;
+
+    // Left status accent bar on selected card (exact Graphite detail)
+    if selected: Rectangle {
+        x: 0px;
+        y: 12px;
+        width: 3px;
+        height: parent.height - 24px;
+        border-radius: 2px;
+        background: drive.status == "critical" ? Theme.crit
+            : drive.status == "warning" ? Theme.warn
+            : Theme.good;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        spacing: 7px;
+
+        // Top row: model + temp pill
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: drive.model;
+                    font-family: "Montserrat";
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: drive.media-label + " · " + drive.capacity-label + " · " + drive.device;
+                    font-family: "Montserrat";
+                    font-size: 10.5px;
+                    color: Theme.text-muted;
+                    overflow: elide;
+                }
+            }
+
+            Rectangle {
+                height: 24px;
+                min-width: 44px;
+                border-radius: 6px;
+                background: drive.temp-level == 3 ? Theme.crit-soft
+                    : drive.temp-level == 2 ? Theme.warn-soft
+                    : drive.temp-level == 1 ? Theme.good-soft
+                    : Theme.surface-recessed;
+                border-width: 1px;
+                border-color: drive.temp-level == 3 ? Theme.crit.with-alpha(0.4)
+                    : drive.temp-level == 2 ? Theme.warn.with-alpha(0.4)
+                    : drive.temp-level == 1 ? Theme.good.with-alpha(0.35)
+                    : Theme.border;
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    alignment: center;
+                    Text {
+                        text: drive.temp-label;
+                        font-family: "Montserrat";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: drive.temp-level == 3 ? Theme.crit
+                            : drive.temp-level == 2 ? Theme.warn
+                            : drive.temp-level == 1 ? Theme.good
+                            : Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Inline SVG/Path sparkline
+        Rectangle {
+            height: 26px;
+            background: transparent;
+            if drive.spark-area != "": Path {
+                width: 100%;
+                height: 100%;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 200;
+                viewbox-height: 28;
+                commands: drive.spark-area;
+                fill: drive.temp-level == 3 ? Theme.crit.with-alpha(0.14)
+                    : drive.temp-level == 2 ? Theme.warn.with-alpha(0.14)
+                    : Theme.good.with-alpha(0.14);
+            }
+            if drive.spark-line != "": Path {
+                width: 100%;
+                height: 100%;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 200;
+                viewbox-height: 28;
+                commands: drive.spark-line;
+                stroke: drive.temp-level == 3 ? Theme.crit
+                    : drive.temp-level == 2 ? Theme.warn
+                    : Theme.good;
+                stroke-width: 1.5px;
+            }
+        }
+
+        // Bottom row: status dot + power-on hours
+        HorizontalLayout {
+            alignment: space-between;
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 3px;
+                    background: drive.status == "critical" ? Theme.crit
+                        : drive.status == "warning" ? Theme.warn
+                        : drive.status == "good" ? Theme.good
+                        : Theme.text-dim;
+                }
+                Text {
+                    text: drive.status-label;
+                    font-family: "Montserrat";
+                    font-size: 11px;
+                    font-weight: 500;
+                    color: drive.status == "critical" ? Theme.crit
+                        : drive.status == "warning" ? Theme.warn
+                        : drive.status == "good" ? Theme.good
+                        : Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                if drive.sub-badge != "": Text {
+                    text: "· " + drive.sub-badge;
+                    font-family: "Montserrat";
+                    font-size: 10.5px;
+                    color: Theme.text-dim;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: drive.power-on-label;
+                font-family: "Montserrat";
+                font-size: 10.5px;
+                color: Theme.text-dim;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "DinoDisk";
+    icon: @image-url("./assets/icon.png");
+    preferred-width: 1220px;
+    preferred-height: 760px;
+    min-width: 920px;
+    min-height: 600px;
+    background: Theme.bg;
+    default-font-family: "Montserrat";
+
+    // Navigation & state
+    in-out property <int> active-view: 0; // 0=Health, 1=Space
+    in-out property <int> active-tab: 0;  // 0=Overview, 1=Temperature, 2=Attributes, 3=NVMe, 4=Self-tests
+    in-out property <int> timeframe: 3;   // 0=24H, 1=7D, 2=30D, 3=All
+    in-out property <bool> loading: true;
+    in-out property <string> banner-text: "";
+    in-out property <bool> hds-prompt: false;
+
+    // Drives
+    in-out property <[DriveItem]> drives;
+    in-out property <int> selected-drive: 0;
+    in-out property <int> healthy-count: 0;
+    in-out property <int> warn-count: 0;
+    in-out property <DriveItem> cur-drive;
+
+    // Temperature chart & radial gauge
+    in-out property <string> chart-line: "";
+    in-out property <string> chart-area: "";
+    in-out property <string> chart-max-line: "";
+    in-out property <string> chart-min: "—";
+    in-out property <string> chart-avg: "—";
+    in-out property <string> chart-max: "—";
+    in-out property <string> chart-samples: "0 samples";
+    in-out property <string> chart-y-top: "60°";
+    in-out property <string> chart-y-mid: "45°";
+    in-out property <string> chart-y-bot: "30°";
+    in-out property <string> gauge-bg-arc: "";
+    in-out property <string> gauge-fg-arc: "";
+    in-out property <string> gauge-temp: "—";
+    in-out property <string> gauge-label: "No data";
+    in-out property <int> gauge-level: 0;
+
+    // Attributes
+    in-out property <[AttrRow]> attributes;
+
+    // Space Analyzer
+    in-out property <[VolumeItem]> volumes;
+    in-out property <[SpaceEntry]> space-entries;
+    in-out property <[SpaceSlice]> space-slices;
+    in-out property <string> space-path: "";
+    in-out property <string> space-summary: "Select a drive to analyze disk usage";
+    in-out property <bool> space-scanning: false;
+    in-out property <string> toast-text: "";
+
+    // Staging / Review Queue & Drag state
+    in-out property <[StagedItem]> staged-items;
+    in-out property <string> staged-total: "0 B";
+    in-out property <bool> dragging: false;
+    in-out property <string> drag-label: "";
+    in-out property <string> drag-path: "";
+    in-out property <length> drag-x: 0px;
+    in-out property <length> drag-y: 0px;
+
+    // Live Deletion Status & 2-Step Confirmation Modal
+    in-out property <bool> deleting: false;
+    in-out property <string> delete-status: "";
+    in-out property <bool> confirm-open: false;
+    in-out property <int> confirm-step: 0; // 0=choose Trash/Perma, 1=final Perma confirm
+    in-out property <string> confirm-title: "";
+    in-out property <string> confirm-detail: "";
+
+    // Callbacks
+    callback select-drive(int);
+    callback set-timeframe(int);
+    callback refresh-clicked();
+    callback cycle-theme();
+    callback toggle-dark();
+    callback import-hds();
+    callback dismiss-hds();
+    callback scan-volume(string);
+    callback cancel-space-scan();
+    callback open-space-dir(string);
+    callback space-go-up();
+    callback copy-path(string);
+    callback request-delete-single(string);
+    callback stage-item(string);
+    callback unstage-item(string);
+    callback clear-staged();
+    callback request-delete-staged(bool); // true = start directly at perma confirm
+    callback confirm-trash();
+    callback confirm-perma-step2();
+    callback confirm-perma-execute();
+    callback confirm-cancel();
+
+    VerticalLayout {
+        // ---- Top Header Bar ----
+        Rectangle {
+            height: 54px;
+            background: Theme.topbar;
+            border-width: 0px;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 12px;
+                alignment: space-between;
+
+                // Left: Brand + View switcher
+                HorizontalLayout {
+                    spacing: 14px;
+                    alignment: start;
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Image {
+                            source: @image-url("./assets/icon.png");
+                            width: 28px;
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: "DinoDisk";
+                                font-family: "Montserrat";
+                                font-size: 14.5px;
+                                font-weight: 600;
+                                color: Theme.text;
+                            }
+                            Text {
+                                text: "Drive health & space analyzer";
+                                font-family: "Montserrat";
+                                font-size: 10.5px;
+                                color: Theme.text-dim;
+                            }
+                        }
+                    }
+
+                    // Health / Space segmented switcher
+                    Rectangle {
+                        height: 32px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.surface-recessed;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        HorizontalLayout {
+                            padding: 3px;
+                            spacing: 3px;
+
+                            Rectangle {
+                                height: 24px;
+                                border-radius: 4px;
+                                background: root.active-view == 0 ? Theme.card-hover : transparent;
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.active-view = 0; }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: "Health";
+                                        font-family: "Montserrat";
+                                        font-size: 12px;
+                                        font-weight: root.active-view == 0 ? 600 : 500;
+                                        color: root.active-view == 0 ? Theme.text : Theme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 24px;
+                                border-radius: 4px;
+                                background: root.active-view == 1 ? Theme.card-hover : transparent;
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.active-view = 1; }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: "Space";
+                                        font-family: "Montserrat";
+                                        font-size: 12px;
+                                        font-weight: root.active-view == 1 ? 600 : 500;
+                                        color: root.active-view == 1 ? Theme.text : Theme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Right: Theme + Mode + Import HDS + Refresh
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    PillButton {
+                        y: (parent.height - self.height) / 2;
+                        label: Theme.theme-name;
+                        clicked => { root.cycle-theme(); }
+                    }
+
+                    PillButton {
+                        y: (parent.height - self.height) / 2;
+                        label: Theme.is-dark ? "Light" : "Dark";
+                        clicked => { root.toggle-dark(); }
+                    }
+
+                    PillButton {
+                        y: (parent.height - self.height) / 2;
+                        label: "Import HDS";
+                        clicked => { root.import-hds(); }
+                    }
+
+                    PillButton {
+                        y: (parent.height - self.height) / 2;
+                        label: root.loading ? "Scanning…" : "Refresh";
+                        clicked => { root.refresh-clicked(); }
+                    }
+                }
+            }
+
+            // Bottom hairline divider
+            Rectangle {
+                y: parent.height - 1px;
+                width: 100%;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+
+        // Optional HDS auto-import banner
+        if root.hds-prompt: Rectangle {
+            height: 40px;
+            background: Theme.good-soft;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                alignment: space-between;
+                Text {
+                    text: "Hard Disk Sentinel history detected (HDSentinel.sta). Import historical drive temperatures?";
+                    font-family: "Montserrat";
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    PillButton {
+                        y: (parent.height - self.height) / 2;
+                        label: "Import Now";
+                        primary: true;
+                        clicked => { root.import-hds(); }
+                    }
+                    PillButton {
+                        y: (parent.height - self.height) / 2;
+                        label: "Dismiss";
+                        clicked => { root.dismiss-hds(); }
+                    }
+                }
+            }
+        }
+
+        // Optional toast/status strip
+        if root.toast-text != "": Rectangle {
+            height: 30px;
+            background: Theme.card;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                Text {
+                    text: root.toast-text;
+                    font-family: "Montserrat";
+                    font-size: 11.5px;
+                    color: Theme.good;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // ---- Main Body: Health View ----
+        if root.active-view == 0: HorizontalLayout {
+            vertical-stretch: 1;
+
+            // Left Drive Sidebar
+            Rectangle {
+                width: 288px;
+                background: Theme.sidebar;
+
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+
+                    // Sidebar header
+                    HorizontalLayout {
+                        alignment: space-between;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "DRIVES";
+                                font-family: "Montserrat";
+                                font-size: 11px;
+                                font-weight: 600;
+                                letter-spacing: 0.8px;
+                                color: Theme.text-muted;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                height: 18px;
+                                min-width: 20px;
+                                border-radius: 5px;
+                                background: Theme.card;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    Text {
+                                        text: root.drives.length;
+                                        font-family: "Montserrat";
+                                        font-size: 10.5px;
+                                        font-weight: 600;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            if root.healthy-count > 0: HorizontalLayout {
+                                spacing: 4px;
+                                Rectangle {
+                                    width: 6px;
+                                    height: 6px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 3px;
+                                    background: Theme.good;
+                                }
+                                Text {
+                                    text: root.healthy-count;
+                                    font-family: "Montserrat";
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: Theme.good;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if root.warn-count > 0: HorizontalLayout {
+                                spacing: 4px;
+                                Rectangle {
+                                    width: 6px;
+                                    height: 6px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 3px;
+                                    background: Theme.warn;
+                                }
+                                Text {
+                                    text: root.warn-count;
+                                    font-family: "Montserrat";
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: Theme.warn;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 10px;
+                            alignment: start;
+                            for d[idx] in root.drives: DriveCard {
+                                drive: d;
+                                selected: idx == root.selected-drive;
+                                clicked => { root.select-drive(idx); }
+                            }
+                        }
+                    }
+                }
+
+                // Right hairline divider
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    height: 100%;
+                    background: Theme.border;
+                }
+            }
+
+            // Right Detail Dashboard
+            ScrollView {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    padding: 22px;
+                    spacing: 16px;
+                    alignment: start;
+
+                    // Drive Header Row
+                    HorizontalLayout {
+                        alignment: space-between;
+                        VerticalLayout {
+                            spacing: 3px;
+                            Text {
+                                text: root.cur-drive.model != "" ? root.cur-drive.model : "Scanning drives…";
+                                font-family: "Montserrat";
+                                font-size: 18px;
+                                font-weight: 600;
+                                color: Theme.text;
+                            }
+                            Text {
+                                text: (root.cur-drive.family != "" ? root.cur-drive.family + " · " : "")
+                                    + root.cur-drive.device + " · " + root.cur-drive.media-label
+                                    + (root.cur-drive.serial != "" ? " · S/N " + root.cur-drive.serial : "");
+                                font-family: "Montserrat";
+                                font-size: 11.5px;
+                                color: Theme.text-muted;
+                            }
+                        }
+
+                        StatusBadge {
+                            y: (parent.height - self.height) / 2;
+                            label: root.cur-drive.status-label;
+                            level: root.cur-drive.status == "critical" ? 3
+                                : root.cur-drive.status == "warning" ? 2
+                                : root.cur-drive.status == "good" ? 1 : 0;
+                        }
+                    }
+
+                    // Sub-tabs bar
+                    Rectangle {
+                        height: 36px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.surface-recessed;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        HorizontalLayout {
+                            padding: 4px;
+                            spacing: 4px;
+                            alignment: start;
+
+                            PillButton {
+                                height: 28px;
+                                label: "Overview";
+                                active: root.active-tab == 0;
+                                clicked => { root.active-tab = 0; }
+                            }
+                            PillButton {
+                                height: 28px;
+                                label: "Temperature";
+                                active: root.active-tab == 1;
+                                clicked => { root.active-tab = 1; }
+                            }
+                            PillButton {
+                                height: 28px;
+                                label: "Attributes (" + root.cur-drive.attr-count + ")";
+                                active: root.active-tab == 2;
+                                clicked => { root.active-tab = 2; }
+                            }
+                            if root.cur-drive.has-nvme: PillButton {
+                                height: 28px;
+                                label: "NVMe Health";
+                                active: root.active-tab == 3;
+                                clicked => { root.active-tab = 3; }
+                            }
+                        }
+                    }
+
+                    // ---- TAB 0: OVERVIEW ----
+                    if root.active-tab == 0: VerticalLayout {
+                        spacing: 14px;
+
+                        // 4 KPI Cards
+                        HorizontalLayout {
+                            spacing: 12px;
+
+                            KpiCard {
+                                horizontal-stretch: 1;
+                                title: "Temperature";
+                                value: root.cur-drive.temp-label;
+                                subtitle: root.cur-drive.temp-level == 3 ? "Hot — check cooling"
+                                    : root.cur-drive.temp-level == 2 ? "Warm operating range"
+                                    : root.cur-drive.temp-level == 1 ? "Optimal thermal range"
+                                    : "No thermal sensor";
+                                value-color: root.cur-drive.temp-level == 3 ? Theme.crit
+                                    : root.cur-drive.temp-level == 2 ? Theme.warn
+                                    : Theme.text;
+                                badge-text: root.cur-drive.temp-level == 3 ? "HOT"
+                                    : root.cur-drive.temp-level == 2 ? "WARM"
+                                    : "OK";
+                                badge-color: root.cur-drive.temp-level == 3 ? Theme.crit
+                                    : root.cur-drive.temp-level == 2 ? Theme.warn
+                                    : Theme.good;
+                            }
+
+                            KpiCard {
+                                horizontal-stretch: 1;
+                                title: "SMART Health";
+                                value: root.cur-drive.smart-label;
+                                subtitle: root.cur-drive.attr-count + " SMART attributes";
+                                value-color: root.cur-drive.status == "critical" ? Theme.crit
+                                    : root.cur-drive.status == "warning" ? Theme.warn
+                                    : Theme.text;
+                                badge-text: root.cur-drive.status-label;
+                                badge-color: root.cur-drive.status == "critical" ? Theme.crit
+                                    : root.cur-drive.status == "warning" ? Theme.warn
+                                    : Theme.good;
+                            }
+
+                            KpiCard {
+                                horizontal-stretch: 1;
+                                title: "Capacity";
+                                value: root.cur-drive.capacity-label;
+                                subtitle: root.cur-drive.media-label;
+                                badge-text: root.cur-drive.protocol != "" ? root.cur-drive.protocol : "DISK";
+                                badge-color: Theme.text-muted;
+                            }
+
+                            KpiCard {
+                                horizontal-stretch: 1;
+                                title: "Power-On Time";
+                                value: root.cur-drive.power-on-label;
+                                subtitle: root.cur-drive.power-cycles-label;
+                                badge-text: "UPTIME";
+                                badge-color: Theme.text-muted;
+                            }
+                        }
+
+                        // Chart + Radial Thermal Gauge row
+                        HorizontalLayout {
+                            spacing: 14px;
+
+                            // Temperature Trend Card
+                            Rectangle {
+                                horizontal-stretch: 2;
+                                min-height: 270px;
+                                border-radius: Theme.radius-card;
+                                background: Theme.card;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 12px;
+
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        Text {
+                                            text: "Temperature Trend";
+                                            font-family: "Montserrat";
+                                            font-size: 13.5px;
+                                            font-weight: 600;
+                                            color: Theme.text;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: root.chart-samples;
+                                            font-family: "Montserrat";
+                                            font-size: 11px;
+                                            color: Theme.text-dim;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    // Min / Avg / Max + Timeframe pills
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Rectangle {
+                                                height: 26px;
+                                                border-radius: 6px;
+                                                background: Theme.surface-recessed;
+                                                border-width: 1px;
+                                                border-color: Theme.border;
+                                                HorizontalLayout {
+                                                    padding-left: 9px;
+                                                    padding-right: 9px;
+                                                    spacing: 10px;
+                                                    Text { text: "Min " + root.chart-min; font-size: 11px; font-weight: 500; color: Theme.text-muted; vertical-alignment: center; }
+                                                    Text { text: "Avg " + root.chart-avg; font-size: 11px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                                                    Text { text: "Max " + root.chart-max; font-size: 11px; font-weight: 500; color: Theme.text-muted; vertical-alignment: center; }
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            PillButton { height: 26px; label: "24H"; active: root.timeframe == 0; clicked => { root.set-timeframe(0); } }
+                                            PillButton { height: 26px; label: "7D"; active: root.timeframe == 1; clicked => { root.set-timeframe(1); } }
+                                            PillButton { height: 26px; label: "30D"; active: root.timeframe == 2; clicked => { root.set-timeframe(2); } }
+                                            PillButton { height: 26px; label: "All"; active: root.timeframe == 3; clicked => { root.set-timeframe(3); } }
+                                        }
+                                    }
+
+                                    // Area-under-curve SVG/Path chart
+                                    Rectangle {
+                                        vertical-stretch: 1;
+                                        min-height: 165px;
+                                        border-radius: 8px;
+                                        background: Theme.surface-recessed;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+
+                                        // Horizontal grid lines & Y labels
+                                        Rectangle { x: 42px; y: 20px; width: parent.width - 54px; height: 1px; background: Theme.border; }
+                                        Rectangle { x: 42px; y: parent.height / 2; width: parent.width - 54px; height: 1px; background: Theme.border; }
+                                        Rectangle { x: 42px; y: parent.height - 20px; width: parent.width - 54px; height: 1px; background: Theme.border; }
+
+                                        Text { x: 8px; y: 12px; text: root.chart-y-top; font-size: 10px; color: Theme.text-dim; }
+                                        Text { x: 8px; y: parent.height / 2 - 7px; text: root.chart-y-mid; font-size: 10px; color: Theme.text-dim; }
+                                        Text { x: 8px; y: parent.height - 27px; text: root.chart-y-bot; font-size: 10px; color: Theme.text-dim; }
+
+                                        Rectangle {
+                                            x: 42px;
+                                            y: 12px;
+                                            width: parent.width - 54px;
+                                            height: parent.height - 24px;
+
+                                            if root.chart-area != "": Path {
+                                                width: 100%;
+                                                height: 100%;
+                                                viewbox-x: 0;
+                                                viewbox-y: 0;
+                                                viewbox-width: 500;
+                                                viewbox-height: 160;
+                                                commands: root.chart-area;
+                                                fill: @linear-gradient(180deg, Theme.good.with-alpha(0.28) 0%, Theme.good.with-alpha(0.02) 100%);
+                                            }
+                                            if root.chart-max-line != "": Path {
+                                                width: 100%;
+                                                height: 100%;
+                                                viewbox-x: 0;
+                                                viewbox-y: 0;
+                                                viewbox-width: 500;
+                                                viewbox-height: 160;
+                                                commands: root.chart-max-line;
+                                                stroke: Theme.text-muted.with-alpha(0.55);
+                                                stroke-width: 1.2px;
+                                            }
+                                            if root.chart-line != "": Path {
+                                                width: 100%;
+                                                height: 100%;
+                                                viewbox-x: 0;
+                                                viewbox-y: 0;
+                                                viewbox-width: 500;
+                                                viewbox-height: 160;
+                                                commands: root.chart-line;
+                                                stroke: Theme.good;
+                                                stroke-width: 2px;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Radial Thermal Gauge Card
+                            Rectangle {
+                                width: 256px;
+                                min-height: 270px;
+                                border-radius: Theme.radius-card;
+                                background: Theme.card;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 10px;
+
+                                    Text {
+                                        text: "Thermal Gauge";
+                                        font-family: "Montserrat";
+                                        font-size: 13.5px;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                    }
+
+                                    Rectangle {
+                                        vertical-stretch: 1;
+                                        min-height: 168px;
+
+                                        Path {
+                                            width: 168px;
+                                            height: 168px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            viewbox-x: 0;
+                                            viewbox-y: 0;
+                                            viewbox-width: 160;
+                                            viewbox-height: 160;
+                                            commands: root.gauge-bg-arc;
+                                            stroke: Theme.border-strong;
+                                            stroke-width: 10px;
+                                        }
+
+                                        if root.gauge-fg-arc != "": Path {
+                                            width: 168px;
+                                            height: 168px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            viewbox-x: 0;
+                                            viewbox-y: 0;
+                                            viewbox-width: 160;
+                                            viewbox-height: 160;
+                                            commands: root.gauge-fg-arc;
+                                            stroke: root.gauge-level == 3 ? Theme.crit
+                                                : root.gauge-level == 2 ? Theme.warn
+                                                : Theme.good;
+                                            stroke-width: 10px;
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Text {
+                                                text: root.gauge-temp;
+                                                font-family: "Montserrat";
+                                                font-size: 24px;
+                                                font-weight: 600;
+                                                color: Theme.text;
+                                                horizontal-alignment: center;
+                                            }
+                                            Text {
+                                                text: root.gauge-label;
+                                                font-family: "Montserrat";
+                                                font-size: 11px;
+                                                color: Theme.text-muted;
+                                                horizontal-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    // Legend pills
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: center;
+                                        Rectangle {
+                                            height: 22px;
+                                            border-radius: 5px;
+                                            background: Theme.good-soft;
+                                            HorizontalLayout {
+                                                padding-left: 7px; padding-right: 7px;
+                                                Text { text: "<45°C"; font-size: 10px; font-weight: 600; color: Theme.good; vertical-alignment: center; }
+                                            }
+                                        }
+                                        Rectangle {
+                                            height: 22px;
+                                            border-radius: 5px;
+                                            background: Theme.warn-soft;
+                                            HorizontalLayout {
+                                                padding-left: 7px; padding-right: 7px;
+                                                Text { text: "45–54°C"; font-size: 10px; font-weight: 600; color: Theme.warn; vertical-alignment: center; }
+                                            }
+                                        }
+                                        Rectangle {
+                                            height: 22px;
+                                            border-radius: 5px;
+                                            background: Theme.crit-soft;
+                                            HorizontalLayout {
+                                                padding-left: 7px; padding-right: 7px;
+                                                Text { text: "≥55°C"; font-size: 10px; font-weight: 600; color: Theme.crit; vertical-alignment: center; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Drive Specifications & Sector Health Cards
+                        HorizontalLayout {
+                            spacing: 14px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: Theme.radius-card;
+                                background: Theme.card;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 10px;
+                                    Text { text: "Drive Specifications"; font-size: 13px; font-weight: 600; color: Theme.text; }
+                                    HorizontalLayout { alignment: space-between; Text { text: "Serial Number"; font-size: 12px; color: Theme.text-muted; } Text { text: root.cur-drive.serial; font-size: 12px; font-weight: 500; color: Theme.text; } }
+                                    HorizontalLayout { alignment: space-between; Text { text: "Firmware"; font-size: 12px; color: Theme.text-muted; } Text { text: root.cur-drive.firmware; font-size: 12px; font-weight: 500; color: Theme.text; } }
+                                    HorizontalLayout { alignment: space-between; Text { text: "Protocol"; font-size: 12px; color: Theme.text-muted; } Text { text: root.cur-drive.protocol; font-size: 12px; font-weight: 500; color: Theme.text; } }
+                                    HorizontalLayout { alignment: space-between; Text { text: "Device Path"; font-size: 12px; color: Theme.text-muted; } Text { text: root.cur-drive.device; font-size: 12px; font-weight: 500; color: Theme.text; } }
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: Theme.radius-card;
+                                background: Theme.card;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 10px;
+                                    Text { text: root.cur-drive.has-nvme ? "NVMe Counters" : "Sector & Error Counters"; font-size: 13px; font-weight: 600; color: Theme.text; }
+                                    if !root.cur-drive.has-nvme: VerticalLayout {
+                                        spacing: 10px;
+                                        HorizontalLayout { alignment: space-between; Text { text: "Reallocated Sectors"; font-size: 12px; color: Theme.text-muted; } Text { text: root.cur-drive.reallocated; font-size: 12px; font-weight: 600; color: root.cur-drive.reallocated == "0" ? Theme.text : Theme.crit; } }
+                                        HorizontalLayout { alignment: space-between; Text { text: "Pending Sectors"; font-size: 12px; color: Theme.text-muted; } Text { text: root.cur-drive.pending; font-size: 12px; font-weight: 600; color: root.cur-drive.pending == "0" ? Theme.text : Theme.warn; } }
+                                        HorizontalLayout { alignment: space-between; Text { text: "Offline Uncorrectable"; font-size: 12px; color: Theme.text-muted; } Text { text: root.cur-drive.uncorrectable; font-size: 12px; font-weight: 600; color: root.cur-drive.uncorrectable == "0" ? Theme.text : Theme.warn; } }
+                                        HorizontalLayout { alignment: space-between; Text { text: "UDMA CRC Errors"; font-size: 12px; color: Theme.text-muted; } Text { text: root.cur-drive.crc-errors; font-size: 12px; font-weight: 600; color: Theme.text; } }
+                                    }
+                                    if root.cur-drive.has-nvme: VerticalLayout {
+                                        spacing: 10px;
+                                        HorizontalLayout { alignment: space-between; Text { text: "Wear Used"; font-size: 12px; color: Theme.text-muted; } Text { text: root.cur-drive.nvme-wear; font-size: 12px; font-weight: 600; color: Theme.text; } }
+                                        HorizontalLayout { alignment: space-between; Text { text: "Available Spare"; font-size: 12px; color: Theme.text-muted; } Text { text: root.cur-drive.nvme-spare; font-size: 12px; font-weight: 600; color: Theme.good; } }
+                                        HorizontalLayout { alignment: space-between; Text { text: "Total Data Written"; font-size: 12px; color: Theme.text-muted; } Text { text: root.cur-drive.nvme-written; font-size: 12px; font-weight: 600; color: Theme.text; } }
+                                        HorizontalLayout { alignment: space-between; Text { text: "Media Errors"; font-size: 12px; color: Theme.text-muted; } Text { text: root.cur-drive.nvme-media-errors; font-size: 12px; font-weight: 600; color: root.cur-drive.nvme-media-errors == "0" ? Theme.text : Theme.crit; } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- TAB 1: FULL TEMPERATURE VIEW ----
+                    if root.active-tab == 1: Rectangle {
+                        min-height: 440px;
+                        border-radius: Theme.radius-card;
+                        background: Theme.card;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 12px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "Historical Temperature (" + root.chart-samples + ")"; font-size: 14px; font-weight: 600; color: Theme.text; }
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    PillButton { height: 26px; label: "24H"; active: root.timeframe == 0; clicked => { root.set-timeframe(0); } }
+                                    PillButton { height: 26px; label: "7D"; active: root.timeframe == 1; clicked => { root.set-timeframe(1); } }
+                                    PillButton { height: 26px; label: "30D"; active: root.timeframe == 2; clicked => { root.set-timeframe(2); } }
+                                    PillButton { height: 26px; label: "All"; active: root.timeframe == 3; clicked => { root.set-timeframe(3); } }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 14px;
+                                Text { text: "Min: " + root.chart-min; font-size: 12px; color: Theme.text-muted; }
+                                Text { text: "Avg: " + root.chart-avg; font-size: 12px; font-weight: 600; color: Theme.text; }
+                                Text { text: "Max: " + root.chart-max; font-size: 12px; color: Theme.text-muted; }
+                            }
+                            Rectangle {
+                                vertical-stretch: 1;
+                                border-radius: 8px;
+                                background: Theme.surface-recessed;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                Rectangle {
+                                    x: 42px; y: 14px; width: parent.width - 54px; height: parent.height - 28px;
+                                    if root.chart-area != "": Path {
+                                        width: 100%; height: 100%; viewbox-x: 0; viewbox-y: 0; viewbox-width: 500; viewbox-height: 160;
+                                        commands: root.chart-area;
+                                        fill: @linear-gradient(180deg, Theme.good.with-alpha(0.30) 0%, Theme.good.with-alpha(0.02) 100%);
+                                    }
+                                    if root.chart-max-line != "": Path {
+                                        width: 100%; height: 100%; viewbox-x: 0; viewbox-y: 0; viewbox-width: 500; viewbox-height: 160;
+                                        commands: root.chart-max-line;
+                                        stroke: Theme.text-muted.with-alpha(0.55);
+                                        stroke-width: 1.3px;
+                                    }
+                                    if root.chart-line != "": Path {
+                                        width: 100%; height: 100%; viewbox-x: 0; viewbox-y: 0; viewbox-width: 500; viewbox-height: 160;
+                                        commands: root.chart-line;
+                                        stroke: Theme.good;
+                                        stroke-width: 2.2px;
+                                    }
+                                }
+                                Text { x: 8px; y: 14px; text: root.chart-y-top; font-size: 10.5px; color: Theme.text-dim; }
+                                Text { x: 8px; y: parent.height / 2 - 7px; text: root.chart-y-mid; font-size: 10.5px; color: Theme.text-dim; }
+                                Text { x: 8px; y: parent.height - 28px; text: root.chart-y-bot; font-size: 10.5px; color: Theme.text-dim; }
+                            }
+                        }
+                    }
+
+                    // ---- TAB 2: SMART ATTRIBUTES TABLE ----
+                    if root.active-tab == 2: Rectangle {
+                        border-radius: Theme.radius-card;
+                        background: Theme.card;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                height: 28px;
+                                Text { width: 48px; text: "ID"; font-size: 11px; font-weight: 600; color: Theme.text-dim; vertical-alignment: center; }
+                                Text { horizontal-stretch: 1; text: "Attribute"; font-size: 11px; font-weight: 600; color: Theme.text-dim; vertical-alignment: center; }
+                                Text { width: 64px; text: "Value"; font-size: 11px; font-weight: 600; color: Theme.text-dim; vertical-alignment: center; }
+                                Text { width: 64px; text: "Worst"; font-size: 11px; font-weight: 600; color: Theme.text-dim; vertical-alignment: center; }
+                                Text { width: 64px; text: "Thresh"; font-size: 11px; font-weight: 600; color: Theme.text-dim; vertical-alignment: center; }
+                                Text { width: 120px; text: "Raw"; font-size: 11px; font-weight: 600; color: Theme.text-dim; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+
+                            Rectangle { height: 1px; background: Theme.border; }
+
+                            for a in root.attributes: Rectangle {
+                                height: 32px;
+                                border-radius: 5px;
+                                background: a.severity == 2 ? Theme.crit-soft : a.severity == 1 ? Theme.warn-soft : transparent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    Text { width: 48px; text: a.id; font-size: 11.5px; color: Theme.text-dim; vertical-alignment: center; }
+                                    Text { horizontal-stretch: 1; text: a.name; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                                    Text { width: 64px; text: a.value; font-size: 11.5px; color: Theme.text-muted; vertical-alignment: center; }
+                                    Text { width: 64px; text: a.worst; font-size: 11.5px; color: Theme.text-muted; vertical-alignment: center; }
+                                    Text { width: 64px; text: a.thresh; font-size: 11.5px; color: Theme.text-muted; vertical-alignment: center; }
+                                    Text {
+                                        width: 120px;
+                                        text: a.raw;
+                                        font-size: 11.5px;
+                                        font-weight: 600;
+                                        color: a.severity == 2 ? Theme.crit : a.severity == 1 ? Theme.warn : Theme.text;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- TAB 3: NVME HEALTH ----
+                    if root.active-tab == 3: HorizontalLayout {
+                        spacing: 12px;
+                        KpiCard { horizontal-stretch: 1; title: "Percentage Used"; value: root.cur-drive.nvme-wear; subtitle: "Endurance wear"; }
+                        KpiCard { horizontal-stretch: 1; title: "Available Spare"; value: root.cur-drive.nvme-spare; subtitle: "Reserved NAND blocks"; value-color: Theme.good; }
+                        KpiCard { horizontal-stretch: 1; title: "Data Written"; value: root.cur-drive.nvme-written; subtitle: "Lifetime writes"; }
+                        KpiCard { horizontal-stretch: 1; title: "Data Read"; value: root.cur-drive.nvme-read; subtitle: "Lifetime reads"; }
+                    }
+                }
+            }
+        }
+
+        // ---- Main Body: Space Analyzer View ----
+        if root.active-view == 1: VerticalLayout {
+            vertical-stretch: 1;
+            padding: 20px;
+            spacing: 14px;
+
+            // Volumes Strip
+            HorizontalLayout {
+                spacing: 12px;
+                for v in root.volumes: Rectangle {
+                    horizontal-stretch: 1;
+                    height: 78px;
+                    border-radius: Theme.radius-card;
+                    background: vta.has-hover ? Theme.card-hover : Theme.card;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    vta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.scan-volume(v.mount); }
+                    }
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: v.name + " (" + v.mount + ")"; font-size: 12.5px; font-weight: 600; color: Theme.text; overflow: elide; }
+                            Text { text: v.fs; font-size: 10.5px; color: Theme.text-dim; }
+                        }
+                        Rectangle {
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.surface-recessed;
+                            Rectangle {
+                                width: parent.width * v.percent;
+                                height: 100%;
+                                border-radius: 3px;
+                                background: v.percent > 0.9 ? Theme.crit : v.percent > 0.75 ? Theme.warn : Theme.good;
+                            }
+                        }
+                        Text { text: v.used-label + " used of " + v.total-label; font-size: 11px; color: Theme.text-muted; }
+                    }
+                }
+            }
+
+            // Navigation & status row
+            HorizontalLayout {
+                alignment: space-between;
+                HorizontalLayout {
+                    spacing: 10px;
+                    if root.space-path != "": PillButton {
+                        label: "↑ Up";
+                        clicked => { root.space-go-up(); }
+                    }
+                    Text {
+                        text: root.space-path != "" ? root.space-path : root.space-summary;
+                        font-size: 12.5px;
+                        font-weight: 500;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: root.space-summary;
+                        font-size: 11.5px;
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                    if root.space-scanning: PillButton {
+                        label: "Stop";
+                        clicked => { root.cancel-space-scan(); }
+                    }
+                }
+            }
+
+            // Visual Space Breakdown Chart (color-coded proportional bar + legend)
+            if root.space-slices.length > 0: Rectangle {
+                border-radius: Theme.radius-card;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.border;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+
+                    Rectangle {
+                        height: 18px;
+                        border-radius: 6px;
+                        background: Theme.surface-recessed;
+                        clip: true;
+                        HorizontalLayout {
+                            spacing: 2px;
+                            for s in root.space-slices: Rectangle {
+                                horizontal-stretch: s.share;
+                                height: 100%;
+                                background: s.color;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 14px;
+                        alignment: start;
+                        for s in root.space-slices: HorizontalLayout {
+                            spacing: 6px;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 4px;
+                                background: s.color;
+                            }
+                            Text {
+                                text: s.name + " (" + s.pct-label + ")";
+                                font-size: 11px;
+                                font-weight: 500;
+                                color: Theme.text-muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Deletion Status Indicator
+            if root.deleting: Rectangle {
+                height: 36px;
+                border-radius: Theme.radius-sm;
+                background: Theme.warn-soft;
+                border-width: 1px;
+                border-color: Theme.warn.with-alpha(0.45);
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 4px;
+                        background: Theme.warn;
+                    }
+                    Text {
+                        text: root.delete-status;
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Main Space Split: Folder List (left) + Review & Delete Queue Panel (right)
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 14px;
+
+                // Folder / File list with proportional bars + Drag-to-Stage + Copy + Delete
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: Theme.radius-card;
+                    background: Theme.card;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    ScrollView {
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+                            alignment: start;
+
+                            for e in root.space-entries: Rectangle {
+                                height: 40px;
+                                border-radius: 6px;
+                                background: eta.has-hover ? Theme.card-hover : transparent;
+
+                                eta := TouchArea {
+                                    mouse-cursor: e.is-dir ? pointer : default;
+                                    moved => {
+                                        if self.pressed && (abs(self.mouse-x - self.pressed-x) > 14px || abs(self.mouse-y - self.pressed-y) > 14px) {
+                                            root.dragging = true;
+                                            root.drag-path = e.path;
+                                            root.drag-label = e.name + " (" + e.size-label + ")";
+                                            root.drag-x = self.absolute-position.x + self.mouse-x;
+                                            root.drag-y = self.absolute-position.y + self.mouse-y;
+                                        }
+                                    }
+                                    pointer-event(ev) => {
+                                        if ev.kind == PointerEventKind.up && root.dragging {
+                                            if root.drag-x >= root.width - 320px {
+                                                root.stage-item(root.drag-path);
+                                            }
+                                            root.dragging = false;
+                                        }
+                                    }
+                                    clicked => {
+                                        if !root.dragging && e.is-dir {
+                                            root.open-space-dir(e.path);
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 10px;
+
+                                    Text {
+                                        width: 210px;
+                                        text: (e.is-dir ? "[DIR] " : "") + e.name;
+                                        font-size: 12px;
+                                        font-weight: e.is-dir ? 600 : 400;
+                                        color: Theme.text;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    // Usage bar
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 8px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 4px;
+                                        background: Theme.surface-recessed;
+                                        Rectangle {
+                                            width: parent.width * e.share-pct;
+                                            height: 100%;
+                                            border-radius: 4px;
+                                            background: e.bar-color;
+                                        }
+                                    }
+
+                                    Text {
+                                        width: 74px;
+                                        text: e.size-label;
+                                        font-size: 11.5px;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+
+                                    PillButton {
+                                        height: 26px;
+                                        y: (parent.height - self.height) / 2;
+                                        label: "+ Stage";
+                                        clicked => { root.stage-item(e.path); }
+                                    }
+
+                                    PillButton {
+                                        height: 26px;
+                                        y: (parent.height - self.height) / 2;
+                                        label: "Copy";
+                                        clicked => { root.copy-path(e.path); }
+                                    }
+
+                                    PillButton {
+                                        height: 26px;
+                                        y: (parent.height - self.height) / 2;
+                                        label: "Delete";
+                                        clicked => { root.request-delete-single(e.path); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Right-hand Review & Delete Queue Panel (drop target)
+                Rectangle {
+                    width: 296px;
+                    border-radius: Theme.radius-card;
+                    background: root.dragging && root.drag-x >= root.width - 320px ? Theme.good-soft : Theme.card;
+                    border-width: root.dragging ? 2px : 1px;
+                    border-color: root.dragging ? Theme.good : Theme.border;
+
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "Review Queue";
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    height: 18px;
+                                    min-width: 20px;
+                                    border-radius: 5px;
+                                    background: Theme.surface-recessed;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    HorizontalLayout {
+                                        padding-left: 6px; padding-right: 6px;
+                                        Text {
+                                            text: root.staged-items.length;
+                                            font-size: 10.5px;
+                                            font-weight: 600;
+                                            color: Theme.text-muted;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                            if root.staged-items.length > 0: PillButton {
+                                height: 24px;
+                                label: "Clear";
+                                clicked => { root.clear-staged(); }
+                            }
+                        }
+
+                        if root.staged-items.length == 0: Rectangle {
+                            vertical-stretch: 1;
+                            border-radius: 8px;
+                            background: Theme.surface-recessed;
+                            border-width: 1px;
+                            border-color: root.dragging ? Theme.good : Theme.border;
+                            VerticalLayout {
+                                padding: 18px;
+                                alignment: center;
+                                spacing: 6px;
+                                Text {
+                                    text: root.dragging ? "Drop here to stage" : "Drop files or folders here";
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                    color: root.dragging ? Theme.good : Theme.text-muted;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: "Drag any row to this panel or click + Stage to review before deleting.";
+                                    font-size: 11px;
+                                    color: Theme.text-dim;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        if root.staged-items.length > 0: ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                for s in root.staged-items: Rectangle {
+                                    height: 44px;
+                                    border-radius: 6px;
+                                    background: Theme.surface-recessed;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Text {
+                                                text: (s.is-dir ? "[DIR] " : "") + s.name;
+                                                font-size: 11.5px;
+                                                font-weight: 600;
+                                                color: Theme.text;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: s.size-label;
+                                                font-size: 10.5px;
+                                                color: Theme.text-dim;
+                                            }
+                                        }
+                                        PillButton {
+                                            height: 24px;
+                                            y: (parent.height - self.height) / 2;
+                                            label: "×";
+                                            clicked => { root.unstage-item(s.path); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.staged-items.length > 0: VerticalLayout {
+                            spacing: 8px;
+                            Rectangle { height: 1px; background: Theme.border; }
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "Reclaimable"; font-size: 11.5px; color: Theme.text-muted; }
+                                Text { text: root.staged-total; font-size: 12.5px; font-weight: 600; color: Theme.good; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                PillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Trash All";
+                                    primary: true;
+                                    clicked => { root.request-delete-staged(false); }
+                                }
+                                PillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Perma Delete";
+                                    danger: true;
+                                    clicked => { root.request-delete-staged(true); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Floating Drag Preview Pill ----
+    if root.dragging: Rectangle {
+        x: root.drag-x + 12px;
+        y: root.drag-y - 16px;
+        height: 30px;
+        border-radius: 8px;
+        background: Theme.card-selected;
+        border-width: 1px;
+        border-color: Theme.good;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            Text {
+                text: "Stage: " + root.drag-label;
+                font-size: 11.5px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // ---- 2-Step Delete Confirmation Modal Overlay ----
+    if root.confirm-open: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000099;
+
+        TouchArea {} // block clicks behind modal
+
+        Rectangle {
+            width: 460px;
+            height: 220px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 12px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: root.confirm-step == 1 ? Theme.crit : Theme.border-strong;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+
+                Text {
+                    text: root.confirm-step == 1 ? "Permanent Delete — Final Confirmation" : root.confirm-title;
+                    font-size: 15px;
+                    font-weight: 600;
+                    color: root.confirm-step == 1 ? Theme.crit : Theme.text;
+                }
+
+                Text {
+                    text: root.confirm-step == 1
+                        ? "Are you absolutely sure? This bypasses the Recycle Bin and permanently erases:\n" + root.confirm-detail
+                        : root.confirm-detail;
+                    font-size: 12px;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+
+                if root.confirm-step == 0: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    PillButton {
+                        label: "Cancel";
+                        clicked => { root.confirm-cancel(); }
+                    }
+                    PillButton {
+                        label: "Permanent Delete";
+                        danger: true;
+                        clicked => { root.confirm-perma-step2(); }
+                    }
+                    PillButton {
+                        label: "Move to Recycle Bin";
+                        primary: true;
+                        clicked => { root.confirm-trash(); }
+                    }
+                }
+
+                if root.confirm-step == 1: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    PillButton {
+                        label: "Go Back";
+                        clicked => { root.confirm-cancel(); }
+                    }
+                    PillButton {
+                        label: "Yes, Permanently Delete";
+                        danger: true;
+                        clicked => { root.confirm-perma-execute(); }
+                    }
+                }
+            }
+        }
+    }
+}
