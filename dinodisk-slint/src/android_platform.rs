@@ -74,6 +74,8 @@ pub struct AndroidSoftwarePlatform {
     start_time: Instant,
     window: RefCell<Option<Rc<MinimalSoftwareWindow>>>,
     scale_factor: Cell<f32>,
+    backbuf_rgb565: RefCell<Vec<Rgb565Pixel>>,
+    backbuf_size: Cell<(usize, usize)>,
     shared: Arc<SharedQueue>,
 }
 
@@ -87,6 +89,8 @@ impl AndroidSoftwarePlatform {
             start_time: Instant::now(),
             window: RefCell::new(None),
             scale_factor: Cell::new(scale),
+            backbuf_rgb565: RefCell::new(Vec::new()),
+            backbuf_size: Cell::new((0, 0)),
             shared: Arc::new(SharedQueue {
                 events: Mutex::new(VecDeque::new()),
                 quit: AtomicBool::new(false),
@@ -106,6 +110,10 @@ impl AndroidSoftwarePlatform {
                 ANativeWindow_setBuffersGeometry(nw.ptr().as_ptr().cast(), w, h, WINDOW_FORMAT_RGB_565);
             }
             win.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+            if self.backbuf_size.get() != (w as usize, h as usize) {
+                // Force full dirty repaint when (re)creating the backbuffer after backgrounding
+                win.set_size(PhysicalSize::new(0, 0));
+            }
             win.set_size(PhysicalSize::new(w as u32, h as u32));
             win.request_redraw();
         }
@@ -127,12 +135,32 @@ impl AndroidSoftwarePlatform {
             let nw_ptr = nw.ptr().as_ptr().cast();
             let lock_res = unsafe { ANativeWindow_lock(nw_ptr, &mut buf, std::ptr::null_mut()) };
             if lock_res == 0 && !buf.bits.is_null() && buf.stride > 0 && buf.height > 0 {
-                let total_pixels = (buf.stride as usize).saturating_mul(buf.height as usize);
+                let bw = buf.width as usize;
+                let bh = buf.height as usize;
+                let stride = buf.stride as usize;
+                let total_pixels = stride.saturating_mul(bh);
                 if buf.format == WINDOW_FORMAT_RGB_565 {
-                    let slice = unsafe {
+                    let mut back = self.backbuf_rgb565.borrow_mut();
+                    let needed = bw.saturating_mul(bh);
+                    if back.len() != needed || self.backbuf_size.get() != (bw, bh) {
+                        back.resize(needed, Rgb565Pixel(0));
+                        self.backbuf_size.set((bw, bh));
+                    }
+                    // Dirty-region incremental render into persistent backbuffer (avoids redrawing static UI)
+                    renderer.render(&mut back, bw);
+                    let dst = unsafe {
                         std::slice::from_raw_parts_mut(buf.bits as *mut Rgb565Pixel, total_pixels)
                     };
-                    renderer.render(slice, buf.stride as usize);
+                    if stride == bw {
+                        dst[..needed].copy_from_slice(&back);
+                    } else {
+                        for row in 0..bh {
+                            let src_off = row * bw;
+                            let dst_off = row * stride;
+                            dst[dst_off..dst_off + bw]
+                                .copy_from_slice(&back[src_off..src_off + bw]);
+                        }
+                    }
                 } else if buf.format == WINDOW_FORMAT_RGBA_8888
                     || buf.format == WINDOW_FORMAT_RGBX_8888
                 {
@@ -142,7 +170,7 @@ impl AndroidSoftwarePlatform {
                             total_pixels,
                         )
                     };
-                    renderer.render(slice, buf.stride as usize);
+                    renderer.render(slice, stride);
                 }
                 unsafe {
                     ANativeWindow_unlockAndPost(nw_ptr);
@@ -192,7 +220,7 @@ impl AndroidSoftwarePlatform {
 
 impl Platform for AndroidSoftwarePlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
-        let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let win = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
         self.sync_window_geometry(&win);
         *self.window.borrow_mut() = Some(win.clone());
         Ok(win)
@@ -237,8 +265,10 @@ impl Platform for AndroidSoftwarePlatform {
                 .map(|w| w.has_active_animations())
                 .unwrap_or(false);
 
+            // ANativeWindow_unlockAndPost already paces to display VSync (60/120 Hz);
+            // avoid sleeping 16ms on top of VSync during animations/flick scrolling.
             let timeout = if has_window && animating {
-                Some(Duration::from_millis(16))
+                Some(Duration::from_millis(1))
             } else if has_window {
                 slint::platform::duration_until_next_timer_update()
             } else {
@@ -262,6 +292,11 @@ impl Platform for AndroidSoftwarePlatform {
                     }
                     MainEvent::TerminateWindow { .. } => {
                         has_window = false;
+                        // Free backbuffer immediately when backgrounded so idle RAM stays minimal
+                        let mut back = self.backbuf_rgb565.borrow_mut();
+                        back.clear();
+                        back.shrink_to_fit();
+                        self.backbuf_size.set((0, 0));
                     }
                     MainEvent::InputAvailable => {
                         if let Some(win) = self.window.borrow().as_ref() {

@@ -57,3 +57,11 @@ lto = "fat"
 panic = "abort"
 codegen-units = 1
 strip = true
+
+# Keep software pixel blitter & vector path rasterizer at opt-level = 3 (NEON SIMD)
+# for smooth 60-120 FPS animations while the rest of the app stays size-optimized ("z")
+[profile.release-android.package.i-slint-renderer-software]
+opt-level = 3
+
+[profile.release-android.package.zeno]
+opt-level = 3
