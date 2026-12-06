@@ -341,14 +341,16 @@ jobs:
 
           cd android
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > dinodisk-release.p12
-            ACTUAL_ALIAS=$(keytool -list -keystore dinodisk-release.p12 -storetype PKCS12 -storepass "$ANDROID_KEYSTORE_PASSWORD" | awk -F',' '/PrivateKeyEntry/{print $1; exit}')
-            ALIAS="${ACTUAL_ALIAS:-$ANDROID_KEY_ALIAS}"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > dinodisk-release.p12
+            PASS="$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')"
+            KEYPASS="$(printf '%s' "$ANDROID_KEY_PASSWORD" | tr -d '\r\n')"
+            ACTUAL_ALIAS=$(keytool -list -keystore dinodisk-release.p12 -storetype PKCS12 -storepass "$PASS" | awk -F',' '/PrivateKeyEntry/{print $1; exit}')
+            ALIAS="${ACTUAL_ALIAS:-$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n')}"
             cat > keystore.properties <<EOF
           storeFile=dinodisk-release.p12
-          password=${ANDROID_KEYSTORE_PASSWORD}
+          password=${PASS}
           keyAlias=${ALIAS}
-          keyPassword=${ANDROID_KEY_PASSWORD}
+          keyPassword=${KEYPASS}
           EOF
             echo "Configured release signing with alias: $ALIAS"
           fi
