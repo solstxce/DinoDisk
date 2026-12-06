@@ -76,28 +76,107 @@ impl SpaceNode {
     }
 }
 
+fn is_primary_disk_volume(mount: &str, removable: bool) -> bool {
+    if removable {
+        return true;
+    }
+    #[cfg(target_os = "android")]
+    {
+        return mount == "/data"
+            || mount == "/sdcard"
+            || mount == "/storage/emulated/0"
+            || mount == "/storage/emulated"
+            || (mount.starts_with("/storage/") && !mount.starts_with("/storage/self"));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let m = mount.trim_end_matches(['/', '\\']);
+        m.is_empty()
+            || m.eq_ignore_ascii_case("C:")
+            || mount == "/"
+            || mount == "/System/Volumes/Data"
+    }
+}
+
+fn friendly_volume_name(raw_name: &str, mount: &str) -> String {
+    #[cfg(target_os = "android")]
+    {
+        if mount == "/data" || mount == "/storage/emulated/0" || mount == "/storage/emulated" || mount == "/sdcard" {
+            return "Internal Storage".into();
+        }
+        if mount.starts_with("/storage/") {
+            let seg = mount.trim_start_matches("/storage/").split('/').next().unwrap_or("External");
+            return format!("External Disk ({seg})");
+        }
+        if raw_name.is_empty() || raw_name.starts_with("/dev/block/") {
+            let label = mount.trim_start_matches('/');
+            return if label.is_empty() {
+                "System Root".into()
+            } else {
+                format!("Partition · {label}")
+            };
+        }
+    }
+    if raw_name.is_empty() {
+        "Local Disk".into()
+    } else {
+        raw_name.to_string()
+    }
+}
+
 pub fn list_volumes() -> Vec<VolumeInfo> {
     let disks = Disks::new_with_refreshed_list();
-    let mut out: Vec<VolumeInfo> = disks
+    let mut rows: Vec<(u8, VolumeInfo)> = disks
         .list()
         .iter()
         .filter(|d| d.total_space() > 0)
+        .filter(|d| {
+            let mount = d.mount_point().to_string_lossy();
+            let fs = d.file_system().to_string_lossy().to_ascii_lowercase();
+            // Skip virtual/pseudo/APEX loopback mounts
+            if matches!(fs.as_str(), "tmpfs" | "devtmpfs" | "ramfs" | "proc" | "sysfs") {
+                return false;
+            }
+            if mount.starts_with("/apex/")
+                || mount == "/apex"
+                || mount.starts_with("/bootstrap-apex/")
+                || mount == "/bootstrap-apex"
+                || mount == "/dev"
+                || mount == "/tmp"
+            {
+                return false;
+            }
+            true
+        })
         .map(|d| {
             let total = d.total_space();
             let used = total.saturating_sub(d.available_space());
             let mount = d.mount_point().to_string_lossy().to_string();
-            let name = d.name().to_string_lossy().trim().to_string();
-            VolumeInfo {
-                name: if name.is_empty() { "Local Disk".into() } else { name },
+            let raw_name = d.name().to_string_lossy().trim().to_string();
+            let tier = if is_primary_disk_volume(&mount, d.is_removable()) {
+                0u8 // Disks first
+            } else {
+                1u8 // Partitions next
+            };
+            let info = VolumeInfo {
+                name: friendly_volume_name(&raw_name, &mount),
                 mount,
                 fs: d.file_system().to_string_lossy().to_string(),
                 total_bytes: total,
                 used_bytes: used,
-            }
+            };
+            (tier, info)
         })
         .collect();
-    out.sort_by(|a, b| a.mount.cmp(&b.mount));
-    out
+
+    // Order: Disks first (tier 0), then Partitions (tier 1), each sorted largest -> smallest
+    rows.sort_by(|(t_a, a), (t_b, b)| {
+        t_a.cmp(t_b)
+            .then_with(|| b.total_bytes.cmp(&a.total_bytes))
+            .then_with(|| a.mount.cmp(&b.mount))
+    });
+
+    rows.into_iter().map(|(_, v)| v).collect()
 }
 
 #[cfg(windows)]

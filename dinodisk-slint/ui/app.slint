@@ -1976,37 +1976,49 @@ export component AppWindow inherits Window {
                 }
             }
 
-            if root.is-mobile: VerticalLayout {
-                spacing: 8px;
-                for v in root.volumes: Rectangle {
-                    height: 74px;
-                    border-radius: Theme.radius-card;
-                    background: mvta.has-hover ? Theme.card-hover : Theme.card;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    mvta := TouchArea {
-                        clicked => { root.scan-volume(v.mount); }
-                    }
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 6px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text { horizontal-stretch: 1; text: v.name + " (" + v.mount + ")"; font-size: 12.5px; font-weight: 600; color: Theme.text; overflow: elide; }
-                            Text { text: v.fs; font-size: 10.5px; color: Theme.text-dim; }
+            if root.is-mobile: ScrollView {
+                vertical-stretch: (!root.space-scanning && root.space-entries.length == 0) ? 1 : 0;
+                min-height: 112px;
+                max-height: (!root.space-scanning && root.space-entries.length == 0) ? 9999px : 112px;
+                VerticalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    padding-right: 4px;
+                    for v in root.volumes: Rectangle {
+                        height: 74px;
+                        border-radius: Theme.radius-card;
+                        background: mvta.has-hover ? Theme.card-hover : Theme.card;
+                        border-width: Theme.border-w;
+                        border-color: Theme.border;
+                        drop-shadow-offset-x: Theme.shadow-x;
+                        drop-shadow-offset-y: Theme.shadow-y;
+                        drop-shadow-blur: Theme.shadow-blur;
+                        drop-shadow-color: Theme.shadow-color;
+                        mvta := TouchArea {
+                            clicked => { root.scan-volume(v.mount); }
                         }
-                        Rectangle {
-                            height: 6px;
-                            border-radius: 3px;
-                            background: Theme.surface-recessed;
-                            Rectangle {
-                                width: parent.width * v.percent;
-                                height: 100%;
-                                border-radius: 3px;
-                                background: v.percent > 0.9 ? Theme.crit : v.percent > 0.75 ? Theme.warn : Theme.good;
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { horizontal-stretch: 1; text: v.name + " (" + v.mount + ")"; font-size: 12.5px; font-weight: 600; color: Theme.text; overflow: elide; }
+                                Text { text: v.fs; font-size: 10.5px; color: Theme.text-dim; }
                             }
+                            Rectangle {
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Theme.surface-recessed;
+                                Rectangle {
+                                    x: 0px;
+                                    width: parent.width * v.percent;
+                                    height: 100%;
+                                    border-radius: 3px;
+                                    background: v.percent > 0.9 ? Theme.crit : v.percent > 0.75 ? Theme.warn : Theme.good;
+                                }
+                            }
+                            Text { text: v.used-label + " used of " + v.total-label; font-size: 11px; color: Theme.text-muted; overflow: elide; }
                         }
-                        Text { text: v.used-label + " used of " + v.total-label; font-size: 11px; color: Theme.text-muted; overflow: elide; }
                     }
                 }
             }
@@ -2014,23 +2026,27 @@ export component AppWindow inherits Window {
             // Navigation & status row
             HorizontalLayout {
                 alignment: space-between;
+                spacing: 8px;
                 HorizontalLayout {
-                    spacing: 10px;
+                    horizontal-stretch: 1;
+                    spacing: 8px;
                     if root.space-path != "": PillButton {
                         label: "↑ Up";
                         clicked => { root.space-go-up(); }
                     }
                     Text {
+                        horizontal-stretch: 1;
                         text: root.space-path != "" ? root.space-path : root.space-summary;
                         font-size: 12.5px;
                         font-weight: 500;
                         color: Theme.text;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
                 HorizontalLayout {
-                    spacing: 10px;
-                    Text {
+                    spacing: 8px;
+                    if !root.is-mobile: Text {
                         text: root.space-summary;
                         font-size: 11.5px;
                         color: Theme.text-muted;
@@ -2177,7 +2193,7 @@ export component AppWindow inherits Window {
             }
 
             // Main Space Adjustable Split: Sunburst + Review Queue (left) | Draggable Divider | Folder List (right)
-            HorizontalLayout {
+            if !root.is-mobile || root.space-scanning || root.space-entries.length > 0: HorizontalLayout {
                 vertical-stretch: 1;
                 spacing: root.is-mobile ? 0px : 4px;
 
