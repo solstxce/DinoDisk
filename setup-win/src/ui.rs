@@ -281,108 +281,46 @@ unsafe fn gp_fill_round_gradient(
     }
 }
 
-unsafe fn make_gp_family(preferred: &str) -> *mut GpFontFamily {
+unsafe fn make_font(face_name: &str, height: i32, weight: i32) -> HFONT {
     unsafe {
-        let mut fam: *mut GpFontFamily = std::ptr::null_mut();
-        let w = wide(preferred);
-        if GdipCreateFontFamilyFromName(w.as_ptr(), std::ptr::null_mut(), &mut fam) == 0
-            && !fam.is_null()
-        {
-            return fam;
-        }
-        let fallback = wide("Segoe UI");
-        let _ = GdipCreateFontFamilyFromName(fallback.as_ptr(), std::ptr::null_mut(), &mut fam);
-        fam
+        let face = wide(face_name);
+        let mut lf: LOGFONTW = std::mem::zeroed();
+        lf.lfHeight = -height;
+        lf.lfWeight = weight;
+        lf.lfQuality = CLEARTYPE_QUALITY as u8;
+        let len = face.len().min(lf.lfFaceName.len());
+        lf.lfFaceName[..len].copy_from_slice(&face[..len]);
+        CreateFontIndirectW(&lf)
     }
 }
 
-unsafe fn make_gp_font(fam: *mut GpFontFamily, px: f32, style: i32) -> *mut GpFont {
+unsafe fn draw_text_rect(hdc: HDC, text: &str, r: RECT, color: u32, font: HFONT, flags: u32) {
     unsafe {
-        let mut font: *mut GpFont = std::ptr::null_mut();
-        GdipCreateFont(fam, px, style, UnitPixel, &mut font);
-        font
-    }
-}
-
-fn rgb_to_argb(c: u32) -> u32 {
-    let r = c & 0xff;
-    let g = (c >> 8) & 0xff;
-    let b = (c >> 16) & 0xff;
-    argb(255, r as u8, g as u8, b as u8)
-}
-
-unsafe fn draw_text_rect(
-    g: *mut GpGraphics,
-    text: &str,
-    r: RECT,
-    color: u32,
-    font: *mut GpFont,
-    flags: u32,
-) {
-    unsafe {
-        let mut fmt: *mut GpStringFormat = std::ptr::null_mut();
-        GdipStringFormatGetGenericTypographic(&mut fmt);
-        let mut cloned: *mut GpStringFormat = std::ptr::null_mut();
-        GdipCloneStringFormat(fmt, &mut cloned);
-
-        let h_align = if (flags & DT_CENTER) != 0 {
-            StringAlignmentCenter
-        } else {
-            StringAlignmentNear
-        };
-        let v_align = if (flags & DT_VCENTER) != 0 {
-            StringAlignmentCenter
-        } else {
-            StringAlignmentNear
-        };
-        GdipSetStringFormatAlign(cloned, h_align);
-        GdipSetStringFormatLineAlign(cloned, v_align);
-
-        let mut fmt_flags: i32 = StringFormatFlagsNoClip;
-        if (flags & DT_SINGLELINE) != 0 {
-            fmt_flags |= StringFormatFlagsNoWrap;
-        }
-        GdipSetStringFormatFlags(cloned, fmt_flags);
-
-        if (flags & DT_PATH_ELLIPSIS) != 0 {
-            GdipSetStringFormatTrimming(cloned, StringTrimmingEllipsisPath);
-        } else if (flags & DT_END_ELLIPSIS) != 0 {
-            GdipSetStringFormatTrimming(cloned, StringTrimmingEllipsisCharacter);
-        }
-
-        let mut brush: *mut GpSolidFill = std::ptr::null_mut();
-        GdipCreateSolidFill(rgb_to_argb(color), &mut brush);
-
-        let layout = RectF {
-            X: r.left as f32,
-            Y: r.top as f32,
-            Width: (r.right - r.left).max(1) as f32,
-            Height: (r.bottom - r.top).max(1) as f32,
-        };
-        let w = wide(text);
-        GdipDrawString(
-            g,
-            w.as_ptr(),
+        let old_f = SelectObject(hdc, font as _);
+        SetBkMode(hdc, TRANSPARENT as i32);
+        SetTextColor(hdc, color);
+        let mut w = wide(text);
+        let mut rc = r;
+        DrawTextW(
+            hdc,
+            w.as_mut_ptr(),
             (w.len() - 1) as i32,
-            font,
-            &layout,
-            cloned,
-            brush as *mut GpBrush,
+            &mut rc,
+            flags | DT_NOPREFIX,
         );
-
-        GdipDeleteBrush(brush as *mut GpBrush);
-        GdipDeleteStringFormat(cloned);
+        SelectObject(hdc, old_f);
     }
 }
 
 unsafe fn draw_toggle(
     g: *mut GpGraphics,
+    hdc: HDC,
     st: &UiState,
     r: RECT,
     checked: bool,
     label: &str,
     hovered: bool,
-    font: *mut GpFont,
+    font: HFONT,
 ) {
     unsafe {
         if hovered {
@@ -396,7 +334,7 @@ unsafe fn draw_toggle(
             bottom: r.bottom,
         };
         draw_text_rect(
-            g,
+            hdc,
             label,
             label_r,
             if checked { rgb(244, 244, 245) } else { rgb(161, 161, 170) },
@@ -461,7 +399,6 @@ unsafe fn paint(st: &UiState) {
         GdipCreateFromHDC(mem, &mut g);
         GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
         GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
-        GdipSetTextRenderingHint(g, TextRenderingHintAntiAliasGridFit);
 
         let rail_w = st.s(RAIL_W) as f32;
 
@@ -503,15 +440,13 @@ unsafe fn paint(st: &UiState) {
         GdipDrawRectangle(g, outer_pen, 0.5, 0.5, w as f32 - 1.0, h as f32 - 1.0);
         GdipDeletePen(outer_pen);
 
-        let fam_display = make_gp_family("Segoe UI Variable Display");
-        let fam_text = make_gp_family("Segoe UI Variable Text");
-        let f_brand = make_gp_font(fam_display, st.sf(19.0), FontStyleBold);
-        let f_title = make_gp_font(fam_display, st.sf(18.0), FontStyleBold);
-        let f_sub = make_gp_font(fam_text, st.sf(12.5), FontStyleRegular);
-        let f_label = make_gp_font(fam_text, st.sf(11.0), FontStyleRegular);
-        let f_body = make_gp_font(fam_text, st.sf(13.0), FontStyleRegular);
-        let f_btn = make_gp_font(fam_text, st.sf(13.0), FontStyleBold);
-        let f_win = make_gp_font(fam_text, st.sf(15.0), FontStyleRegular);
+        let f_brand = make_font("Segoe UI Semibold", st.s(20), FW_NORMAL as i32);
+        let f_title = make_font("Segoe UI Semibold", st.s(19), FW_NORMAL as i32);
+        let f_sub = make_font("Segoe UI", st.s(13), FW_NORMAL as i32);
+        let f_label = make_font("Segoe UI", st.s(12), FW_NORMAL as i32);
+        let f_body = make_font("Segoe UI", st.s(14), FW_NORMAL as i32);
+        let f_btn = make_font("Segoe UI Semibold", st.s(13), FW_NORMAL as i32);
+        let f_win = make_font("Segoe UI", st.s(15), FW_NORMAL as i32);
 
         // ---- Left Brand Rail ----
         let icon_sz = st.s(54);
@@ -535,7 +470,7 @@ unsafe fn paint(st: &UiState) {
         }
 
         draw_text_rect(
-            g,
+            mem,
             APP_NAME,
             RECT {
                 left: st.s(16),
@@ -576,7 +511,7 @@ unsafe fn paint(st: &UiState) {
         );
         GdipDeleteBrush(dot_brush as *mut GpBrush);
         draw_text_rect(
-            g,
+            mem,
             &format!("v{APP_VERSION}"),
             RECT {
                 left: ver_r.left + st.s(20),
@@ -590,7 +525,7 @@ unsafe fn paint(st: &UiState) {
         );
 
         draw_text_rect(
-            g,
+            mem,
             "Drive health, thermal\nmonitor & space analyzer",
             RECT {
                 left: st.s(18),
@@ -605,7 +540,7 @@ unsafe fn paint(st: &UiState) {
 
         // Bottom rail metadata
         draw_text_rect(
-            g,
+            mem,
             "Windows x64 · Native",
             RECT {
                 left: st.s(16),
@@ -627,7 +562,7 @@ unsafe fn paint(st: &UiState) {
             gp_fill_round_rect(g, min_r, st.sf(6.0), argb(255, 38, 38, 43), None);
         }
         draw_text_rect(
-            g,
+            mem,
             "—",
             min_r,
             rgb(161, 161, 170),
@@ -640,7 +575,7 @@ unsafe fn paint(st: &UiState) {
             gp_fill_round_rect(g, close_r, st.sf(6.0), argb(255, 220, 38, 38), None);
         }
         draw_text_rect(
-            g,
+            mem,
             "×",
             close_r,
             if st.hover == Hit::CloseBtn { rgb(255, 255, 255) } else { rgb(161, 161, 170) },
@@ -672,7 +607,7 @@ unsafe fn paint(st: &UiState) {
             Phase::Failed => "Setup Failed",
         };
         draw_text_rect(
-            g,
+            mem,
             heading,
             RECT {
                 left: st.s(pane_l),
@@ -699,7 +634,7 @@ unsafe fn paint(st: &UiState) {
             Phase::Failed => "An error occurred during setup".into(),
         };
         draw_text_rect(
-            g,
+            mem,
             &sub,
             RECT {
                 left: st.s(pane_l),
@@ -729,7 +664,7 @@ unsafe fn paint(st: &UiState) {
                         Some(argb(255, 43, 43, 48)),
                     );
                     draw_text_rect(
-                        g,
+                        mem,
                         "This will remove DinoDisk, bundled smartctl, and desktop/Start Menu shortcuts.",
                         RECT {
                             left: info_card.left + st.s(14),
@@ -742,7 +677,7 @@ unsafe fn paint(st: &UiState) {
                         DT_LEFT | DT_WORDBREAK,
                     );
                     draw_text_rect(
-                        g,
+                        mem,
                         &format!("Location: {}", st.dir.display()),
                         RECT {
                             left: info_card.left + st.s(14),
@@ -756,7 +691,7 @@ unsafe fn paint(st: &UiState) {
                     );
                 } else {
                     draw_text_rect(
-                        g,
+                        mem,
                         "INSTALL LOCATION",
                         RECT {
                             left: st.s(pane_l),
@@ -783,7 +718,7 @@ unsafe fn paint(st: &UiState) {
                         Some(argb(255, 43, 43, 48)),
                     );
                     draw_text_rect(
-                        g,
+                        mem,
                         &st.dir.to_string_lossy(),
                         RECT {
                             left: path_box.left + st.s(10),
@@ -810,7 +745,7 @@ unsafe fn paint(st: &UiState) {
                         Some(argb(255, 52, 52, 59)),
                     );
                     draw_text_rect(
-                        g,
+                        mem,
                         "Browse",
                         browse_r,
                         rgb(228, 228, 231),
@@ -820,6 +755,7 @@ unsafe fn paint(st: &UiState) {
 
                     draw_toggle(
                         g,
+                        mem,
                         st,
                         st.rect_check_start(),
                         st.start_menu,
@@ -829,6 +765,7 @@ unsafe fn paint(st: &UiState) {
                     );
                     draw_toggle(
                         g,
+                        mem,
                         st,
                         st.rect_check_desktop(),
                         st.desktop_shortcut,
@@ -838,6 +775,7 @@ unsafe fn paint(st: &UiState) {
                     );
                     draw_toggle(
                         g,
+                        mem,
                         st,
                         st.rect_check_launch(),
                         st.launch_after,
@@ -862,7 +800,7 @@ unsafe fn paint(st: &UiState) {
                     Some(argb(255, 46, 46, 52)),
                 );
                 draw_text_rect(
-                    g,
+                    mem,
                     "Cancel",
                     cancel_r,
                     rgb(212, 212, 216),
@@ -880,7 +818,7 @@ unsafe fn paint(st: &UiState) {
                     };
                     gp_fill_round_rect(g, prim_r, st.sf(8.0), fill, None);
                     draw_text_rect(
-                        g,
+                        mem,
                         st.action.button_label(),
                         prim_r,
                         rgb(255, 255, 255),
@@ -896,7 +834,7 @@ unsafe fn paint(st: &UiState) {
                     };
                     gp_fill_round_rect(g, prim_r, st.sf(8.0), fill, None);
                     draw_text_rect(
-                        g,
+                        mem,
                         st.action.button_label(),
                         prim_r,
                         rgb(18, 18, 20),
@@ -927,7 +865,7 @@ unsafe fn paint(st: &UiState) {
                     st.status_text.as_str()
                 };
                 draw_text_rect(
-                    g,
+                    mem,
                     detail,
                     RECT {
                         left: status_card.left + st.s(16),
@@ -987,7 +925,7 @@ unsafe fn paint(st: &UiState) {
                     };
                     gp_fill_round_rect(g, prim_r, st.sf(8.0), fill, None);
                     draw_text_rect(
-                        g,
+                        mem,
                         "Done",
                         prim_r,
                         rgb(18, 18, 20),
@@ -998,16 +936,14 @@ unsafe fn paint(st: &UiState) {
             }
         }
 
-        GdipDeleteFont(f_brand);
-        GdipDeleteFont(f_title);
-        GdipDeleteFont(f_sub);
-        GdipDeleteFont(f_label);
-        GdipDeleteFont(f_body);
-        GdipDeleteFont(f_btn);
-        GdipDeleteFont(f_win);
-        GdipDeleteFontFamily(fam_display);
-        GdipDeleteFontFamily(fam_text);
         GdipDeleteGraphics(g);
+        DeleteObject(f_brand as _);
+        DeleteObject(f_title as _);
+        DeleteObject(f_sub as _);
+        DeleteObject(f_label as _);
+        DeleteObject(f_body as _);
+        DeleteObject(f_btn as _);
+        DeleteObject(f_win as _);
 
         BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
         SelectObject(mem, old_bmp);
