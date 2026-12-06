@@ -76,6 +76,7 @@ pub struct AndroidSoftwarePlatform {
     scale_factor: Cell<f32>,
     backbuf_rgb565: RefCell<Vec<Rgb565Pixel>>,
     backbuf_size: Cell<(usize, usize)>,
+    force_full_repaint: Cell<bool>,
     shared: Arc<SharedQueue>,
 }
 
@@ -91,6 +92,7 @@ impl AndroidSoftwarePlatform {
             scale_factor: Cell::new(scale),
             backbuf_rgb565: RefCell::new(Vec::new()),
             backbuf_size: Cell::new((0, 0)),
+            force_full_repaint: Cell::new(true),
             shared: Arc::new(SharedQueue {
                 events: Mutex::new(VecDeque::new()),
                 quit: AtomicBool::new(false),
@@ -110,10 +112,7 @@ impl AndroidSoftwarePlatform {
                 ANativeWindow_setBuffersGeometry(nw.ptr().as_ptr().cast(), w, h, WINDOW_FORMAT_RGB_565);
             }
             win.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
-            if self.backbuf_size.get() != (w as usize, h as usize) {
-                // Force full dirty repaint when (re)creating the backbuffer after backgrounding
-                win.set_size(PhysicalSize::new(0, 0));
-            }
+            self.force_full_repaint.set(true);
             win.set_size(PhysicalSize::new(w as u32, h as u32));
             win.request_redraw();
         }
@@ -142,12 +141,21 @@ impl AndroidSoftwarePlatform {
                 if buf.format == WINDOW_FORMAT_RGB_565 {
                     let mut back = self.backbuf_rgb565.borrow_mut();
                     let needed = bw.saturating_mul(bh);
-                    if back.len() != needed || self.backbuf_size.get() != (bw, bh) {
+                    let reallocated =
+                        back.len() != needed || self.backbuf_size.get() != (bw, bh);
+                    if reallocated {
                         back.resize(needed, Rgb565Pixel(0));
                         self.backbuf_size.set((bw, bh));
                     }
-                    // Dirty-region incremental render into persistent backbuffer (avoids redrawing static UI)
-                    renderer.render(&mut back, bw);
+                    // Force a 100% full-screen repaint after lock/unlock, resume, or buffer realloc;
+                    // otherwise use ReusedBuffer dirty-region incremental rendering for 120 Hz smoothness.
+                    if self.force_full_repaint.replace(false) || reallocated {
+                        renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+                        renderer.render(&mut back, bw);
+                        renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+                    } else {
+                        renderer.render(&mut back, bw);
+                    }
                     let dst = unsafe {
                         std::slice::from_raw_parts_mut(buf.bits as *mut Rgb565Pixel, total_pixels)
                     };
@@ -285,13 +293,15 @@ impl Platform for AndroidSoftwarePlatform {
                             self.sync_window_geometry(win);
                         }
                     }
-                    MainEvent::Resume { .. } => {
+                    MainEvent::Resume { .. } | MainEvent::GainedFocus => {
+                        self.force_full_repaint.set(true);
                         if let Some(win) = self.window.borrow().as_ref() {
                             win.request_redraw();
                         }
                     }
                     MainEvent::TerminateWindow { .. } => {
                         has_window = false;
+                        self.force_full_repaint.set(true);
                         // Free backbuffer immediately when backgrounded so idle RAM stays minimal
                         let mut back = self.backbuf_rgb565.borrow_mut();
                         back.clear();
