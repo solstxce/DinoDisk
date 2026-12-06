@@ -304,10 +304,11 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Rust toolchain (Android arm64)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Rust toolchain (Android arm64 nightly for build-std size opt)
+        uses: dtolnay/rust-toolchain@nightly
         with:
           targets: aarch64-linux-android
+          components: rust-src
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -351,8 +352,10 @@ jobs:
               os.remove(p)
           '
 
-          export RUSTFLAGS="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,-z,max-page-size=16384"
-          cargo build --target aarch64-linux-android --lib --profile release-android
+          export RUSTFLAGS="-Z location-detail=none -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,-z,max-page-size=16384"
+          cargo build --target aarch64-linux-android --lib --profile release-android \
+            -Z build-std=std,panic_abort \
+            -Z build-std-features=optimize_for_size,panic_immediate_abort
 
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           rm -f android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
