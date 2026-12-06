@@ -26,6 +26,19 @@ struct StagedEntry {
     is_dir: bool,
 }
 
+#[derive(Clone)]
+struct WedgeMeta {
+    r0: f64,
+    r1: f64,
+    start_deg: f64,
+    end_deg: f64,
+    name: String,
+    path: String,
+    size_label: String,
+    pct_label: String,
+    is_dir: bool,
+}
+
 struct AppState {
     disks: Vec<smart::DiskInfo>,
     history: HashMap<String, Vec<smart::TempSample>>,
@@ -37,6 +50,9 @@ struct AppState {
     cur_space_mount: Option<String>,
     cur_space_path: Option<String>,
     space_trees: HashMap<String, space::SpaceNode>,
+    sunburst_meta: Vec<WedgeMeta>,
+    sunburst_default_title: String,
+    sunburst_default_size: String,
     staged: Vec<StagedEntry>,
     pending_delete: Vec<StagedEntry>,
     pending_from_staged: bool,
@@ -585,11 +601,157 @@ const SLICE_COLORS: &[(u8, u8, u8)] = &[
     (113, 113, 122), // zinc (other)
 ];
 
-fn render_space_node(ui: &AppWindow, node: &space::SpaceNode, note: Option<&str>) {
+fn build_annular_wedge(cx: f64, cy: f64, r0: f64, r1: f64, start_deg: f64, end_deg: f64) -> String {
+    let sweep = (end_deg - start_deg).max(0.5);
+    let steps = ((sweep / 5.0).ceil() as usize).clamp(3, 72);
+    let mut cmd = String::new();
+    for i in 0..=steps {
+        let deg = start_deg + sweep * (i as f64 / steps as f64);
+        let rad = deg.to_radians();
+        let x = cx + r1 * rad.cos();
+        let y = cy + r1 * rad.sin();
+        if i == 0 {
+            cmd.push_str(&format!("M {:.1} {:.1}", x, y));
+        } else {
+            cmd.push_str(&format!(" L {:.1} {:.1}", x, y));
+        }
+    }
+    for i in (0..=steps).rev() {
+        let deg = start_deg + sweep * (i as f64 / steps as f64);
+        let rad = deg.to_radians();
+        let x = cx + r0 * rad.cos();
+        let y = cy + r0 * rad.sin();
+        cmd.push_str(&format!(" L {:.1} {:.1}", x, y));
+    }
+    cmd.push_str(" Z");
+    cmd
+}
+
+fn lighten(c: (u8, u8, u8), amt: f32) -> (u8, u8, u8) {
+    (
+        (c.0 as f32 + (255.0 - c.0 as f32) * amt).min(255.0) as u8,
+        (c.1 as f32 + (255.0 - c.1 as f32) * amt).min(255.0) as u8,
+        (c.2 as f32 + (255.0 - c.2 as f32) * amt).min(255.0) as u8,
+    )
+}
+
+fn build_sunburst(node: &space::SpaceNode) -> (Vec<SunburstWedge>, Vec<WedgeMeta>) {
+    let mut wedges = Vec::new();
+    let mut metas = Vec::new();
+    let total = node.size.max(1) as f64;
+    let cx = 140.0;
+    let cy = 140.0;
+    let gap = 1.4;
+
+    let mut angle = -90.0;
+    let mut accounted: u64 = 0;
+
+    for (idx, child) in node.children.iter().take(10).enumerate() {
+        if child.size == 0 {
+            continue;
+        }
+        let frac = child.size as f64 / total;
+        let sweep = frac * 360.0;
+        if sweep < 2.2 {
+            continue;
+        }
+        accounted += child.size;
+        let a0 = angle + gap * 0.5;
+        let a1 = (angle + sweep - gap * 0.5).max(a0 + 0.8);
+        let base_rgb = SLICE_COLORS[idx % 6];
+
+        wedges.push(SunburstWedge {
+            path_cmd: build_annular_wedge(cx, cy, 56.0, 94.0, a0, a1).into(),
+            color: themes::rgb(base_rgb),
+        });
+        metas.push(WedgeMeta {
+            r0: 56.0,
+            r1: 94.0,
+            start_deg: a0,
+            end_deg: a1,
+            name: child.name.clone(),
+            path: child.path.clone(),
+            size_label: fmt_bytes(child.size),
+            pct_label: format!("{:.1}%", frac * 100.0),
+            is_dir: child.is_dir,
+        });
+
+        // Ring 2: top 4 subfolders inside this wedge
+        if child.is_dir && !child.children.is_empty() && sweep >= 10.0 {
+            let mut sub_angle = a0;
+            let parent_sz = child.size.max(1) as f64;
+            let span = a1 - a0;
+            for (si, sub) in child.children.iter().take(4).enumerate() {
+                if sub.size == 0 {
+                    continue;
+                }
+                let s_frac = sub.size as f64 / parent_sz;
+                let s_sweep = span * s_frac;
+                if s_sweep < 2.0 {
+                    continue;
+                }
+                let sa0 = sub_angle + 0.5;
+                let sa1 = (sub_angle + s_sweep - 0.5).max(sa0 + 0.6);
+                let sub_rgb = lighten(base_rgb, 0.16 + (si as f32) * 0.08);
+                wedges.push(SunburstWedge {
+                    path_cmd: build_annular_wedge(cx, cy, 98.0, 128.0, sa0, sa1).into(),
+                    color: themes::rgb(sub_rgb),
+                });
+                metas.push(WedgeMeta {
+                    r0: 98.0,
+                    r1: 128.0,
+                    start_deg: sa0,
+                    end_deg: sa1,
+                    name: sub.name.clone(),
+                    path: sub.path.clone(),
+                    size_label: fmt_bytes(sub.size),
+                    pct_label: format!("{:.1}%", (sub.size as f64 / total) * 100.0),
+                    is_dir: sub.is_dir,
+                });
+                sub_angle += s_sweep;
+            }
+        }
+        angle += sweep;
+    }
+
+    if node.size > accounted && angle < 267.0 {
+        let rem = node.size - accounted;
+        let a0 = angle + gap * 0.5;
+        let a1 = (270.0 - gap * 0.5).max(a0 + 0.8);
+        wedges.push(SunburstWedge {
+            path_cmd: build_annular_wedge(cx, cy, 56.0, 94.0, a0, a1).into(),
+            color: themes::rgb(SLICE_COLORS[6]),
+        });
+        metas.push(WedgeMeta {
+            r0: 56.0,
+            r1: 94.0,
+            start_deg: a0,
+            end_deg: a1,
+            name: "Other".into(),
+            path: String::new(),
+            size_label: fmt_bytes(rem),
+            pct_label: format!("{:.1}%", (rem as f64 / total) * 100.0),
+            is_dir: false,
+        });
+    }
+
+    (wedges, metas)
+}
+
+fn render_space_node(ui: &AppWindow, st: &mut AppState, node: &space::SpaceNode, note: Option<&str>) {
     ui.set_space_path(node.path.clone().into());
     let total = node.size;
     let total_f = total.max(1) as f32;
     let max_sz = node.children.first().map(|c| c.size).unwrap_or(1).max(1) as f32;
+
+    let (wedges, metas) = build_sunburst(node);
+    st.sunburst_meta = metas;
+    st.sunburst_default_title = node.name.clone();
+    st.sunburst_default_size = fmt_bytes(total);
+    ui.set_sunburst_wedges(ModelRc::new(VecModel::from(wedges)));
+    ui.set_sunburst_center_title(node.name.clone().into());
+    ui.set_sunburst_center_size(fmt_bytes(total).into());
+    ui.set_sunburst_center_pct("".into());
 
     let mut slices: Vec<SpaceSlice> = Vec::new();
     let mut used_sum: u64 = 0;
@@ -652,30 +814,56 @@ fn spawn_space_scan(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>
             st.cur_space_path = Some(root.path.clone());
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_space_scanning(false);
-                render_space_node(&ui, &root, None);
+                render_space_node(&ui, &mut st, &root, None);
             }
             return;
         }
         st.cur_space_mount = Some(mount.clone());
         st.cur_space_path = Some(mount.clone());
+        st.sunburst_meta.clear();
     }
 
     if let Some(ui) = ui_weak.upgrade() {
         ui.set_space_scanning(true);
         ui.set_space_path(mount.clone().into());
         ui.set_space_summary("Scanning…".into());
+        ui.set_space_entries(ModelRc::new(VecModel::from(Vec::<SpaceEntry>::new())));
+        ui.set_sunburst_wedges(ModelRc::new(VecModel::from(Vec::<SunburstWedge>::new())));
+        ui.set_sunburst_center_title("Scanning…".into());
+        ui.set_sunburst_center_size("0 B".into());
+        ui.set_sunburst_center_pct("".into());
     }
     let dir = PathBuf::from(&mount);
+    let mount_prog = mount.clone();
     let ui_prog = ui_weak.clone();
+    let st_prog = Arc::clone(&state);
     std::thread::spawn(move || {
         let t0 = std::time::Instant::now();
-        let (root, canceled) = space::scan_tree(&dir, move |files, bytes| {
+        let (root, canceled) = space::scan_tree(&dir, move |files, bytes, mut partial| {
             let ui_w = ui_prog.clone();
+            let st_w = Arc::clone(&st_prog);
+            let m_name = mount_prog.clone();
+            partial.sort_by(|a, b| b.size.cmp(&a.size));
+            let partial_sum: u64 = partial.iter().map(|c| c.size).sum();
+            let partial_node = space::SpaceNode {
+                name: m_name.clone(),
+                path: m_name,
+                size: partial_sum.max(bytes),
+                is_dir: true,
+                file_count: files,
+                children: partial,
+            };
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui_w.upgrade() {
+                    let mut st = st_w.lock().unwrap();
+                    if !partial_node.children.is_empty() {
+                        render_space_node(&ui, &mut st, &partial_node, None);
+                    }
                     ui.set_space_summary(
                         format!("Scanning… {} files · {}", files, fmt_bytes(bytes)).into(),
                     );
+                    ui.set_sunburst_center_size(fmt_bytes(bytes).into());
+                    ui.set_sunburst_center_title(format!("{files} files").into());
                 }
             });
         });
@@ -688,8 +876,8 @@ fn spawn_space_scan(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>
                     ms,
                     if canceled { " (stopped)" } else { "" }
                 );
-                render_space_node(&ui, &root, Some(&note));
                 let mut st = state.lock().unwrap();
+                render_space_node(&ui, &mut st, &root, Some(&note));
                 st.cur_space_path = Some(root.path.clone());
                 st.space_trees.insert(mount, root);
             }
@@ -789,7 +977,7 @@ fn spawn_delete_job(
                 // Refresh current directory view from updated cached tree (0 ms)
                 if let (Some(mount), Some(cur)) = (s.cur_space_mount.clone(), s.cur_space_path.clone()) {
                     if let Some(node) = s.space_trees.get(&mount).and_then(|r| r.find_by_path(&cur)).cloned() {
-                        render_space_node(&ui, &node, None);
+                        render_space_node(&ui, &mut s, &node, None);
                     }
                 }
 
@@ -855,6 +1043,9 @@ fn main() -> Result<(), slint::PlatformError> {
         cur_space_mount: None,
         cur_space_path: None,
         space_trees: HashMap::new(),
+        sunburst_meta: Vec::new(),
+        sunburst_default_title: String::new(),
+        sunburst_default_size: String::new(),
         staged: Vec::new(),
         pending_delete: Vec::new(),
         pending_from_staged: false,
@@ -1111,7 +1302,71 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(node) = found {
                 s.cur_space_path = Some(node.path.clone());
                 if let Some(ui) = ui_weak.upgrade() {
-                    render_space_node(&ui, &node, None);
+                    render_space_node(&ui, &mut s, &node, None);
+                }
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let st = Arc::clone(&state);
+        ui.on_sunburst_hover(move |nx: f32, ny: f32| {
+            let s = st.lock().unwrap();
+            let dx = (nx as f64) * 280.0 - 140.0;
+            let dy = (ny as f64) * 280.0 - 140.0;
+            let r = dx.hypot(dy);
+            let mut deg = dy.atan2(dx).to_degrees();
+            if deg < -90.0 {
+                deg += 360.0;
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                if let Some(w) = s
+                    .sunburst_meta
+                    .iter()
+                    .find(|w| r >= w.r0 && r <= w.r1 && deg >= w.start_deg && deg <= w.end_deg)
+                {
+                    ui.set_sunburst_center_title(w.name.clone().into());
+                    ui.set_sunburst_center_size(w.size_label.clone().into());
+                    ui.set_sunburst_center_pct(w.pct_label.clone().into());
+                } else {
+                    ui.set_sunburst_center_title(s.sunburst_default_title.clone().into());
+                    ui.set_sunburst_center_size(s.sunburst_default_size.clone().into());
+                    ui.set_sunburst_center_pct("".into());
+                }
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let st = Arc::clone(&state);
+        ui.on_sunburst_click(move |nx: f32, ny: f32| {
+            let mut s = st.lock().unwrap();
+            let dx = (nx as f64) * 280.0 - 140.0;
+            let dy = (ny as f64) * 280.0 - 140.0;
+            let r = dx.hypot(dy);
+            let mut deg = dy.atan2(dx).to_degrees();
+            if deg < -90.0 {
+                deg += 360.0;
+            }
+            let target_path = s
+                .sunburst_meta
+                .iter()
+                .find(|w| w.is_dir && !w.path.is_empty() && r >= w.r0 && r <= w.r1 && deg >= w.start_deg && deg <= w.end_deg)
+                .map(|w| w.path.clone());
+            if let Some(tp) = target_path {
+                let found = s
+                    .cur_space_mount
+                    .as_ref()
+                    .and_then(|m| s.space_trees.get(m))
+                    .and_then(|root| root.find_by_path(&tp))
+                    .cloned();
+                if let Some(node) = found {
+                    s.cur_space_path = Some(node.path.clone());
+                    if let Some(ui) = ui_weak.upgrade() {
+                        render_space_node(&ui, &mut s, &node, None);
+                    }
                 }
             }
         });
@@ -1136,7 +1391,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(node) = found {
                     s.cur_space_path = Some(node.path.clone());
                     if let Some(ui) = ui_weak.upgrade() {
-                        render_space_node(&ui, &node, None);
+                        render_space_node(&ui, &mut s, &node, None);
                     }
                 }
             }

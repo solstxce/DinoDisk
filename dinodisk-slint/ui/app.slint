@@ -77,6 +77,11 @@ export struct SpaceSlice {
     color: color,
 }
 
+export struct SunburstWedge {
+    path-cmd: string,
+    color: color,
+}
+
 export struct StagedItem {
     name: string,
     path: string,
@@ -579,6 +584,10 @@ export component AppWindow inherits Window {
     in-out property <[VolumeItem]> volumes;
     in-out property <[SpaceEntry]> space-entries;
     in-out property <[SpaceSlice]> space-slices;
+    in-out property <[SunburstWedge]> sunburst-wedges;
+    in-out property <string> sunburst-center-title: "";
+    in-out property <string> sunburst-center-size: "";
+    in-out property <string> sunburst-center-pct: "";
     in-out property <string> space-path: "";
     in-out property <string> space-summary: "Select a drive to analyze disk usage";
     in-out property <bool> space-scanning: false;
@@ -628,6 +637,8 @@ export component AppWindow inherits Window {
     callback toggle-tray();
     callback chart-hover(float);
     callback run-self-test(string);
+    callback sunburst-hover(float, float);
+    callback sunburst-click(float, float);
 
     VerticalLayout {
         // ---- Top Header Bar ----
@@ -1663,55 +1674,6 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Visual Space Breakdown Chart (color-coded proportional bar + legend)
-            if root.space-slices.length > 0: Rectangle {
-                border-radius: Theme.radius-card;
-                background: Theme.card;
-                border-width: 1px;
-                border-color: Theme.border;
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 10px;
-
-                    Rectangle {
-                        height: 18px;
-                        border-radius: 6px;
-                        background: Theme.surface-recessed;
-                        clip: true;
-                        HorizontalLayout {
-                            spacing: 2px;
-                            for s in root.space-slices: Rectangle {
-                                horizontal-stretch: s.share;
-                                height: 100%;
-                                background: s.color;
-                            }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 14px;
-                        alignment: start;
-                        for s in root.space-slices: HorizontalLayout {
-                            spacing: 6px;
-                            Rectangle {
-                                width: 8px;
-                                height: 8px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 4px;
-                                background: s.color;
-                            }
-                            Text {
-                                text: s.name + " (" + s.pct-label + ")";
-                                font-size: 11px;
-                                font-weight: 500;
-                                color: Theme.text-muted;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-                }
-            }
-
             // Live Deletion Status Indicator
             if root.deleting: Rectangle {
                 height: 36px;
@@ -1740,10 +1702,154 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Main Space Split: Folder List (left) + Review & Delete Queue Panel (right)
+            // Main Space 3-Pane Split: Live Sunburst (left) + Folder List (middle) + Review Queue (right)
             HorizontalLayout {
                 vertical-stretch: 1;
-                spacing: 14px;
+                spacing: 12px;
+
+                // Left: SquirrelDisk-style Live Sunburst Chart Card
+                if root.space-scanning || root.sunburst-wedges.length > 0: Rectangle {
+                    width: 288px;
+                    border-radius: Theme.radius-card;
+                    background: Theme.card;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: root.space-scanning ? "Live Sunburst" : "Disk Sunburst";
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                            if root.space-scanning: Text {
+                                text: "Building…";
+                                font-size: 10.5px;
+                                font-weight: 600;
+                                color: Theme.good;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        // Interactive 248x248 multi-ring Sunburst canvas
+                        Rectangle {
+                            width: 248px;
+                            height: 248px;
+                            x: (parent.width - self.width) / 2;
+
+                            // Subtle track ring while building
+                            Path {
+                                width: 100%;
+                                height: 100%;
+                                viewbox-x: 0;
+                                viewbox-y: 0;
+                                viewbox-width: 280;
+                                viewbox-height: 280;
+                                commands: "M 140 48 A 92 92 0 1 1 139.9 48 Z";
+                                stroke: Theme.surface-recessed;
+                                stroke-width: 34px;
+                            }
+
+                            for w in root.sunburst-wedges: Path {
+                                width: 100%;
+                                height: 100%;
+                                viewbox-x: 0;
+                                viewbox-y: 0;
+                                viewbox-width: 280;
+                                viewbox-height: 280;
+                                commands: w.path-cmd;
+                                fill: w.color;
+                            }
+
+                            // Center hub readout (hovered wedge or folder total)
+                            VerticalLayout {
+                                width: 96px;
+                                x: (parent.width - self.width) / 2;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: root.sunburst-center-size;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.sunburst-center-title;
+                                    font-size: 10px;
+                                    font-weight: 500;
+                                    color: Theme.text-muted;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
+                                if root.sunburst-center-pct != "": Text {
+                                    text: root.sunburst-center-pct;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                    color: Theme.good;
+                                    horizontal-alignment: center;
+                                }
+                            }
+
+                            sb-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                moved => {
+                                    root.sunburst-hover(
+                                        clamp(self.mouse-x / max(self.width, 1px), 0.0, 1.0),
+                                        clamp(self.mouse-y / max(self.height, 1px), 0.0, 1.0)
+                                    );
+                                }
+                                clicked => {
+                                    root.sunburst-click(
+                                        clamp(self.mouse-x / max(self.width, 1px), 0.0, 1.0),
+                                        clamp(self.mouse-y / max(self.height, 1px), 0.0, 1.0)
+                                    );
+                                }
+                            }
+                        }
+
+                        // Compact Top-6 legend below Sunburst
+                        ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                spacing: 5px;
+                                alignment: start;
+                                for s in root.space-slices: HorizontalLayout {
+                                    spacing: 7px;
+                                    Rectangle {
+                                        width: 8px;
+                                        height: 8px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 4px;
+                                        background: s.color;
+                                    }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: s.name;
+                                        font-size: 11px;
+                                        color: Theme.text-muted;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: s.size-label + " · " + s.pct-label;
+                                        font-size: 10.5px;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // Folder / File list with proportional bars + Drag-to-Stage + Copy + Delete
                 Rectangle {
@@ -1753,8 +1859,8 @@ export component AppWindow inherits Window {
                     border-width: 1px;
                     border-color: Theme.border;
 
-                    // Centered animated Dino hero while scanning
-                    if root.space-scanning: DinoScanner {
+                    // Centered animated Dino hero while scanning and no folders yet
+                    if root.space-scanning && root.space-entries.length == 0: DinoScanner {
                         width: 100%;
                         height: 100%;
                         label: root.space-summary;
@@ -1780,7 +1886,7 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    if !root.space-scanning && root.space-entries.length > 0: ScrollView {
+                    if root.space-entries.length > 0: ScrollView {
                         VerticalLayout {
                             padding: 12px;
                             spacing: 6px;
