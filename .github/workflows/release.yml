@@ -29,32 +29,26 @@ jobs:
           - name: macos-aarch64
             os: macos-latest
             target: aarch64-apple-darwin
-            args: "--target aarch64-apple-darwin"
             arch_label: macos-arm64
           - name: macos-x86_64
             os: macos-latest
             target: x86_64-apple-darwin
-            args: "--target x86_64-apple-darwin"
             arch_label: macos-intel
           - name: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
-            args: "--target x86_64-pc-windows-msvc"
             arch_label: windows-x64
           - name: windows-arm64
             os: windows-latest
             target: aarch64-pc-windows-msvc
-            args: "--target aarch64-pc-windows-msvc"
             arch_label: windows-arm64
           - name: linux-x64
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            args: "--target x86_64-unknown-linux-gnu"
             arch_label: linux-x64
           - name: linux-arm64
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            args: "--target aarch64-unknown-linux-gnu"
             arch_label: linux-arm64
 
     runs-on: ${{ matrix.os }}
@@ -62,11 +56,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -76,7 +65,9 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: "./src-tauri -> target"
+          workspaces: |
+            ./dinodisk-slint -> target
+            ./setup-win -> target
           key: ${{ matrix.name }}
 
       - name: Install Linux system dependencies
@@ -84,16 +75,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libssl-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            libxdo-dev \
             pkg-config \
-            rpm \
             zstd \
-            squashfs-tools \
-            file \
             smartmontools
 
       - name: Bundle native smartctl for Linux
@@ -123,33 +109,30 @@ jobs:
             cp "$DRIVEDB" src-tauri/resources/smartmontools/drivedb.h
           fi
 
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
+      - name: Build dinodisk-slint release binary
+        working-directory: dinodisk-slint
+        run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Build Tauri bundles
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: bun run tauri build ${{ matrix.args }}
-
-      - name: Package additional Linux .tar.zst and Arch .pkg.tar.zst
+      - name: Package Linux (.tar.zst, Arch .pkg.tar.zst, .deb)
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          VERSION=$(bun -e "console.log(require('./package.json').version)")
-          BIN="src-tauri/target/${{ matrix.target }}/release/dinodisk"
-          OUT_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/zst"
+          VERSION=$(grep '^version' dinodisk-slint/Cargo.toml | head -n1 | cut -d'"' -f2)
+          BIN="dinodisk-slint/target/${{ matrix.target }}/release/dinodisk-slint"
+          OUT_DIR="dinodisk-slint/target/${{ matrix.target }}/release/bundle"
           mkdir -p "$OUT_DIR"
 
-          # 1. Portable .tar.zst archive (includes bundled smartctl)
+          # 1. Portable .tar.zst (with bundled smartctl)
           STAGE="dinodisk-${VERSION}-${{ matrix.arch_label }}"
           mkdir -p "$STAGE/resources/smartmontools"
           cp "$BIN" "$STAGE/dinodisk"
+          chmod 755 "$STAGE/dinodisk"
           cp src-tauri/resources/smartmontools/* "$STAGE/resources/smartmontools/"
           cp "src-tauri/icons/128x128.png" "$STAGE/dinodisk.png"
           cat > "$STAGE/dinodisk.desktop" <<'EOF'
           [Desktop Entry]
           Name=DinoDisk
-          Comment=Drive health & thermal monitor
+          Comment=Drive health, thermal monitor & space analyzer
           Exec=dinodisk
           Icon=dinodisk
           Type=Application
@@ -158,7 +141,7 @@ jobs:
           tar --zstd -cf "$OUT_DIR/DinoDisk_${VERSION}_${{ matrix.arch_label }}.tar.zst" "$STAGE"
           rm -rf "$STAGE"
 
-          # 2. Arch Linux .pkg.tar.zst package (includes bundled smartctl)
+          # 2. Arch Linux .pkg.tar.zst (zero WebKit dependency!)
           ARCH_NAME=$([ "${{ matrix.arch_label }}" = "linux-arm64" ] && echo "aarch64" || echo "x86_64")
           PKG_DIR="arch-pkg"
           mkdir -p "$PKG_DIR/usr/bin" "$PKG_DIR/usr/lib/dinodisk/resources/smartmontools" "$PKG_DIR/usr/share/applications" "$PKG_DIR/usr/share/icons/hicolor/128x128/apps"
@@ -169,7 +152,7 @@ jobs:
           cat > "$PKG_DIR/usr/share/applications/dinodisk.desktop" <<'EOF'
           [Desktop Entry]
           Name=DinoDisk
-          Comment=Drive health & thermal monitor
+          Comment=Drive health, thermal monitor & space analyzer
           Exec=/usr/bin/dinodisk
           Icon=dinodisk
           Type=Application
@@ -180,46 +163,99 @@ jobs:
           pkgname = dinodisk
           pkgbase = dinodisk
           pkgver = ${VERSION}-1
-          pkgdesc = DinoDisk — Drive health & thermal monitor
+          pkgdesc = DinoDisk — Pure Native Rust drive health & space analyzer
           url = https://github.com/solstxce/DinoDisk
           builddate = $(date +%s)
           packager = DinoDisk CI
           size = ${SIZE}
           arch = ${ARCH_NAME}
-          depend = webkit2gtk-4.1
+          depend = gtk3
           depend = libayatana-appindicator
           optdepend = smartmontools: SMART & NVMe drive telemetry
           EOF
           (cd "$PKG_DIR" && tar --zstd -cf "../$OUT_DIR/dinodisk-${VERSION}-1-${ARCH_NAME}.pkg.tar.zst" .PKGINFO usr)
           rm -rf "$PKG_DIR"
 
-      - name: Package macOS .app.tar.gz
+          # 3. Debian/Ubuntu .deb package
+          DEB_ARCH=$([ "${{ matrix.arch_label }}" = "linux-arm64" ] && echo "arm64" || echo "amd64")
+          DEB_DIR="deb-pkg"
+          mkdir -p "$DEB_DIR/DEBIAN" "$DEB_DIR/usr/bin" "$DEB_DIR/usr/lib/dinodisk/resources/smartmontools" "$DEB_DIR/usr/share/applications" "$DEB_DIR/usr/share/icons/hicolor/128x128/apps"
+          cp "$BIN" "$DEB_DIR/usr/bin/dinodisk"
+          chmod 755 "$DEB_DIR/usr/bin/dinodisk"
+          cp src-tauri/resources/smartmontools/* "$DEB_DIR/usr/lib/dinodisk/resources/smartmontools/"
+          cp "src-tauri/icons/128x128.png" "$DEB_DIR/usr/share/icons/hicolor/128x128/apps/dinodisk.png"
+          cat > "$DEB_DIR/usr/share/applications/dinodisk.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=DinoDisk
+          Comment=Drive health, thermal monitor & space analyzer
+          Exec=/usr/bin/dinodisk
+          Icon=dinodisk
+          Type=Application
+          Categories=System;Utility;
+          EOF
+          cat > "$DEB_DIR/DEBIAN/control" <<EOF
+          Package: dinodisk
+          Version: ${VERSION}
+          Section: utils
+          Priority: optional
+          Architecture: ${DEB_ARCH}
+          Maintainer: DinoDisk <solstxce@users.noreply.github.com>
+          Depends: libgtk-3-0, libayatana-appindicator3-1
+          Description: Pure native Rust drive health monitor & disk space analyzer
+          EOF
+          dpkg-deb --build "$DEB_DIR" "$OUT_DIR/DinoDisk_${VERSION}_${DEB_ARCH}.deb"
+          rm -rf "$DEB_DIR"
+
+      - name: Package macOS (.app.tar.gz & .dmg)
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          VERSION=$(bun -e "console.log(require('./package.json').version)")
-          APP_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/macos"
-          if [ -d "$APP_DIR/DinoDisk.app" ]; then
-            tar -czf "$APP_DIR/DinoDisk_${VERSION}_${{ matrix.arch_label }}.app.tar.gz" -C "$APP_DIR" DinoDisk.app
-          fi
+          VERSION=$(grep '^version' dinodisk-slint/Cargo.toml | head -n1 | cut -d'"' -f2)
+          BIN="dinodisk-slint/target/${{ matrix.target }}/release/dinodisk-slint"
+          OUT_DIR="dinodisk-slint/target/${{ matrix.target }}/release/bundle"
+          APP="$OUT_DIR/DinoDisk.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/resources/smartmontools"
+          cp "$BIN" "$APP/Contents/MacOS/DinoDisk"
+          chmod 755 "$APP/Contents/MacOS/DinoDisk"
+          cp src-tauri/resources/smartmontools/* "$APP/Contents/Resources/resources/smartmontools/"
+          cp src-tauri/icons/icon.icns "$APP/Contents/Resources/icon.icns"
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>DinoDisk</string>
+            <key>CFBundleDisplayName</key><string>DinoDisk</string>
+            <key>CFBundleIdentifier</key><string>com.dinodisk.app</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleExecutable</key><string>DinoDisk</string>
+            <key>CFBundleIconFile</key><string>icon.icns</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          tar -czf "$OUT_DIR/DinoDisk_${VERSION}_${{ matrix.arch_label }}.app.tar.gz" -C "$OUT_DIR" DinoDisk.app
+          hdiutil create -volname "DinoDisk" -srcfolder "$APP" -ov -format UDZO "$OUT_DIR/DinoDisk_${VERSION}_${{ matrix.arch_label }}.dmg"
 
       - name: Build custom native Windows Setup & portable .zip
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          $rel = "src-tauri/target/${{ matrix.target }}/release"
+          $rel = "dinodisk-slint/target/${{ matrix.target }}/release"
           $arch = if ("${{ matrix.arch_label }}" -eq "windows-arm64") { "arm64" } else { "x64" }
 
-          # 1. Custom native Win32 zstd setup executable (replaces NSIS)
-          powershell -ExecutionPolicy Bypass -File scripts/pack-setup.ps1 -Target "${{ matrix.target }}" -ArchLabel $arch
+          # 1. Custom native Win32 zstd setup executable (Graphite + Montserrat)
+          powershell -ExecutionPolicy Bypass -File scripts/pack-setup.ps1 -Target "${{ matrix.target }}" -ArchLabel $arch -Engine slint
 
-          # 2. Portable .zip (used by in-place auto-updater)
-          $zipDir = "$rel/bundle/portable"
+          # 2. Portable .zip (with bundled smartctl)
+          $zipDir = "$rel/bundle"
           New-Item -ItemType Directory -Force -Path $zipDir | Out-Null
           $stage = "$zipDir/DinoDisk_${version}_${{ matrix.arch_label }}"
           New-Item -ItemType Directory -Force -Path "$stage/resources/smartmontools" | Out-Null
-          Copy-Item "$rel/dinodisk.exe" "$stage/DinoDisk.exe"
+          Copy-Item "$rel/dinodisk-slint.exe" "$stage/DinoDisk.exe"
           Copy-Item "src-tauri/resources/smartmontools/*" "$stage/resources/smartmontools/"
           Compress-Archive -Path "$stage/*" -DestinationPath "$zipDir/DinoDisk_${version}_${{ matrix.arch_label }}_portable.zip" -Force
           Remove-Item -Recurse -Force $stage
@@ -230,16 +266,13 @@ jobs:
         with:
           fail_on_unmatched_files: false
           files: |
-            src-tauri/target/${{ matrix.target }}/release/bundle/custom-setup/*.exe
-            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
-            src-tauri/target/${{ matrix.target }}/release/bundle/portable/*.zip
-            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
-            src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
-            src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
-            src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
-            src-tauri/target/${{ matrix.target }}/release/bundle/zst/*.tar.zst
-            src-tauri/target/${{ matrix.target }}/release/bundle/zst/*.pkg.tar.zst
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/custom-setup/*.exe
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.zip
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.dmg
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.app.tar.gz
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.tar.zst
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.pkg.tar.zst
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.deb
 
       - name: Upload Workflow Artifacts (manual runs)
         if: github.event_name == 'workflow_dispatch'
@@ -247,13 +280,10 @@ jobs:
         with:
           name: dinodisk-${{ matrix.arch_label }}
           path: |
-            src-tauri/target/${{ matrix.target }}/release/bundle/custom-setup/*.exe
-            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
-            src-tauri/target/${{ matrix.target }}/release/bundle/portable/*.zip
-            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
-            src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
-            src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
-            src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
-            src-tauri/target/${{ matrix.target }}/release/bundle/zst/*.tar.zst
-            src-tauri/target/${{ matrix.target }}/release/bundle/zst/*.pkg.tar.zst
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/custom-setup/*.exe
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.zip
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.dmg
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.app.tar.gz
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.tar.zst
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.pkg.tar.zst
+            dinodisk-slint/target/${{ matrix.target }}/release/bundle/*.deb
