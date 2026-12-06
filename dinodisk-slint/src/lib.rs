@@ -901,7 +901,7 @@ fn spawn_space_scan(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>
     let st_prog = Arc::clone(&state);
     std::thread::spawn(move || {
         let t0 = std::time::Instant::now();
-        let (root, canceled) = space::scan_tree(&dir, move |files, bytes, mut partial| {
+        let (mut root, canceled) = space::scan_tree(&dir, move |files, bytes, mut partial| {
             let ui_w = ui_prog.clone();
             let st_w = Arc::clone(&st_prog);
             let m_name = mount_prog.clone();
@@ -929,6 +929,28 @@ fn spawn_space_scan(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>
                 }
             });
         });
+
+        // On Android, /storage/emulated/0 only exposes user files; installed apps & system data
+        // live in SELinux-protected /data/app and /data/data. Account for that gap in the Sunburst
+        // so the pie chart matches the full used capacity of Internal Storage.
+        #[cfg(target_os = "android")]
+        if !canceled && mount == "/storage/emulated/0" {
+            if let Some(vol) = space::list_volumes().into_iter().find(|v| v.mount == mount) {
+                if vol.used_bytes > root.size.saturating_add(50_000_000) {
+                    let protected_bytes = vol.used_bytes - root.size;
+                    root.children.push(space::SpaceNode {
+                        name: "Apps & System Data (Protected)".into(),
+                        path: String::new(),
+                        size: protected_bytes,
+                        is_dir: false,
+                        file_count: 0,
+                        children: Vec::new(),
+                    });
+                    root.size = vol.used_bytes;
+                    root.children.sort_by(|a, b| b.size.cmp(&a.size));
+                }
+            }
+        }
         let ms = t0.elapsed().as_millis();
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui_weak.upgrade() {
@@ -1596,6 +1618,14 @@ pub fn run_app() -> Result<(), slint::PlatformError> {
         let st = Arc::clone(&state);
         ui.on_request_delete_single(move |p: SharedString| {
             let target = p.to_string();
+            if target.trim().is_empty() {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_toast_text(
+                        "Protected Android apps & system data cannot be deleted here".into(),
+                    );
+                }
+                return;
+            }
             let mut s = st.lock().unwrap();
             let found = s
                 .cur_space_mount

@@ -2156,6 +2156,9 @@ export component AppWindow inherits Window {
                         height: 158px;
                         x: (parent.width - self.width) / 2;
 
+                        property <float> dino-phase: mod(animation-tick() / 1ms, 850.0) / 850.0;
+                        property <float> dino-bob: abs(sin(dino-phase * 360deg)) * 3.0;
+
                         Rectangle {
                             width: parent.width * (0.86 + 0.14 * root.sunburst-reveal);
                             height: parent.height * (0.86 + 0.14 * root.sunburst-reveal);
@@ -2188,19 +2191,66 @@ export component AppWindow inherits Window {
                         }
 
                         VerticalLayout {
-                            width: 72px;
+                            width: 78px;
                             x: (parent.width - self.width) / 2;
                             alignment: center;
                             spacing: 1px;
+
+                            if root.space-scanning: Rectangle {
+                                width: 56px;
+                                height: 24px;
+                                x: (parent.width - self.width) / 2;
+                                clip: true;
+
+                                Rectangle {
+                                    x: 22px + (1.0 - msb-canvas.dino-phase) * 30px;
+                                    y: 10px;
+                                    width: 4px;
+                                    height: 4px;
+                                    border-radius: 2px;
+                                    background: Theme.good;
+                                    opacity: msb-canvas.dino-phase > 0.85 ? (1.0 - msb-canvas.dino-phase) * 6.0 : 1.0;
+                                }
+                                Rectangle {
+                                    x: 22px + (1.0 - mod(msb-canvas.dino-phase + 0.5, 1.0)) * 30px;
+                                    y: 10px;
+                                    width: 4px;
+                                    height: 4px;
+                                    border-radius: 2px;
+                                    background: Theme.good.with-alpha(0.65);
+                                    opacity: mod(msb-canvas.dino-phase + 0.5, 1.0) > 0.85 ? (1.0 - mod(msb-canvas.dino-phase + 0.5, 1.0)) * 6.0 : 0.8;
+                                }
+
+                                Path {
+                                    x: 2px;
+                                    y: (2.0 - msb-canvas.dino-bob) * 1px;
+                                    width: 20px;
+                                    height: 20px;
+                                    viewbox-x: 0;
+                                    viewbox-y: 0;
+                                    viewbox-width: 24;
+                                    viewbox-height: 24;
+                                    fill: Theme.good;
+                                    commands: "M 11 2 L 21 2 L 21 4 L 22 4 L 22 9 L 17 9 L 17 11 L 20 11 L 20 12 L 15 12 L 15 14 L 18 14 L 18 16 L 17 16 L 17 15 L 15 15 L 15 18 L 13 18 L 13 20 L 12 20 L 12 22 L 14 22 L 14 23 L 10 23 L 10 19 L 8 19 L 8 22 L 10 22 L 10 23 L 6 23 L 6 18 L 4 18 L 4 16 L 2 16 L 2 11 L 4 11 L 4 13 L 6 13 L 6 12 L 8 12 L 8 10 L 10 10 L 10 4 L 11 4 Z";
+                                }
+                                Rectangle {
+                                    x: 13px;
+                                    y: (6.0 - msb-canvas.dino-bob) * 1px;
+                                    width: 2px;
+                                    height: 2px;
+                                    background: Theme.card;
+                                }
+                            }
+
                             Text {
                                 text: root.sunburst-center-size;
-                                font-size: 11.5px;
+                                font-size: root.space-scanning ? 10.5px : 11.5px;
                                 font-weight: 600;
                                 color: Theme.text;
                                 horizontal-alignment: center;
                                 overflow: elide;
                             }
-                            if root.sunburst-center-pct != "": Text {
+                            if !root.space-scanning && root.sunburst-center-pct != "": Text {
                                 text: root.sunburst-center-pct;
                                 font-size: 9.5px;
                                 font-weight: 600;
