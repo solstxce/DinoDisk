@@ -1078,9 +1078,10 @@ fn spawn_delete_job(
     });
 }
 
-fn copy_to_clipboard(text: &str) {
+fn copy_to_clipboard(_text: &str) {
     #[cfg(windows)]
     {
+        let text = _text;
         use std::io::Write;
         use std::os::windows::process::CommandExt;
         if let Ok(mut child) = std::process::Command::new("clip")

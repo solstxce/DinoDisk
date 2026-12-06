@@ -140,10 +140,16 @@ pub fn drive_key(d: &DiskInfo) -> String {
 }
 
 fn smartctl_cmd(program: &PathBuf) -> Command {
-    let mut cmd = Command::new(program);
     #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd
+    {
+        let mut cmd = Command::new(program);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new(program)
+    }
 }
 
 pub fn smartctl_path() -> &'static PathBuf {

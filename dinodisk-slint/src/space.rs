@@ -3,7 +3,6 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-#[cfg(not(target_os = "android"))]
 use sysinfo::Disks;
 
 static CANCEL_SCAN: AtomicBool = AtomicBool::new(false);
