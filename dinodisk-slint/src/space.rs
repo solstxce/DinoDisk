@@ -15,6 +15,7 @@ pub fn cancel_scan() {
 pub struct VolumeInfo {
     pub name: String,
     pub mount: String,
+    pub device: String,
     pub fs: String,
     pub total_bytes: u64,
     pub used_bytes: u64,
@@ -161,6 +162,7 @@ pub fn list_volumes() -> Vec<VolumeInfo> {
             let info = VolumeInfo {
                 name: friendly_volume_name(&raw_name, &mount),
                 mount,
+                device: raw_name,
                 fs: d.file_system().to_string_lossy().to_string(),
                 total_bytes: total,
                 used_bytes: used,
@@ -177,6 +179,72 @@ pub fn list_volumes() -> Vec<VolumeInfo> {
     });
 
     rows.into_iter().map(|(_, v)| v).collect()
+}
+
+/// Returns volumes belonging to the currently selected disk in the Drives sidebar,
+/// ordered Disks first -> Partitions next, largest -> smallest.
+pub fn list_volumes_for_disk(disk_device: Option<&str>, disk_protocol: Option<&str>) -> Vec<VolumeInfo> {
+    let all = list_volumes();
+    let Some(dev) = disk_device.map(str::trim).filter(|s| !s.is_empty()) else {
+        return all;
+    };
+
+    #[cfg(target_os = "android")]
+    {
+        let proto_usb = disk_protocol
+            .map(|p| p.to_ascii_uppercase().contains("USB"))
+            .unwrap_or(false);
+        let is_external = proto_usb
+            || dev.starts_with("/dev/bus/usb")
+            || (dev.starts_with("/storage/")
+                && !dev.starts_with("/storage/emulated")
+                && !dev.starts_with("/storage/self"));
+
+        if is_external {
+            return all
+                .into_iter()
+                .filter(|v| {
+                    if dev.starts_with("/storage/") {
+                        v.mount == dev || v.mount.starts_with(&format!("{dev}/"))
+                    } else {
+                        v.mount.starts_with("/storage/")
+                            && !v.mount.starts_with("/storage/emulated")
+                            && !v.mount.starts_with("/storage/self")
+                    }
+                })
+                .collect();
+        } else {
+            return all
+                .into_iter()
+                .filter(|v| {
+                    !(v.mount.starts_with("/storage/")
+                        && !v.mount.starts_with("/storage/emulated")
+                        && !v.mount.starts_with("/storage/self"))
+                })
+                .collect();
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = disk_protocol;
+        let dev_norm = dev.trim_end_matches('/');
+        let matched: Vec<VolumeInfo> = all
+            .iter()
+            .filter(|v| {
+                !v.device.is_empty()
+                    && (v.device == dev_norm
+                        || v.device.starts_with(dev_norm)
+                        || v.mount.eq_ignore_ascii_case(dev_norm))
+            })
+            .cloned()
+            .collect();
+        if !matched.is_empty() {
+            matched
+        } else {
+            all
+        }
+    }
 }
 
 #[cfg(windows)]

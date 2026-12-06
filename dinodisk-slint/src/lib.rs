@@ -377,6 +377,28 @@ fn apply_theme(ui: &AppWindow, theme_idx: usize, is_dark: bool) {
     sync_theme_list(ui, idx, query.as_str());
 }
 
+fn sync_volumes_for_selected(ui: &AppWindow, disk: Option<&smart::DiskInfo>) {
+    let vols: Vec<VolumeItem> = space::list_volumes_for_disk(
+        disk.map(|d| d.device.as_str()),
+        disk.map(|d| d.protocol.as_str()),
+    )
+    .into_iter()
+    .map(|v| VolumeItem {
+        name: v.name.into(),
+        mount: v.mount.into(),
+        fs: v.fs.into(),
+        used_label: fmt_bytes(v.used_bytes).into(),
+        total_label: fmt_bytes(v.total_bytes).into(),
+        percent: if v.total_bytes > 0 {
+            (v.used_bytes as f32 / v.total_bytes as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
+    })
+    .collect();
+    ui.set_volumes(ModelRc::new(VecModel::from(vols)));
+}
+
 fn sync_ui(ui: &AppWindow, st: &mut AppState) {
     let items: Vec<DriveItem> = st
         .disks
@@ -450,6 +472,9 @@ fn sync_ui(ui: &AppWindow, st: &mut AppState) {
         })
         .collect();
     ui.set_self_tests(ModelRc::new(VecModel::from(st_rows)));
+
+    // Keep Space tab partitions scoped to the selected disk
+    sync_volumes_for_selected(ui, Some(disk));
 
     // Radial Thermal Gauge (135° to 405° = 270° sweep)
     ui.set_gauge_bg_arc(build_arc_path(80.0, 80.0, 62.0, 135.0, 405.0).into());
@@ -1123,23 +1148,12 @@ pub fn run_app() -> Result<(), slint::PlatformError> {
         }
     }
 
-    // Load volumes immediately for Space tab
-    let vols: Vec<VolumeItem> = space::list_volumes()
-        .into_iter()
-        .map(|v| VolumeItem {
-            name: v.name.into(),
-            mount: v.mount.into(),
-            fs: v.fs.into(),
-            used_label: fmt_bytes(v.used_bytes).into(),
-            total_label: fmt_bytes(v.total_bytes).into(),
-            percent: if v.total_bytes > 0 {
-                (v.used_bytes as f32 / v.total_bytes as f32).clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
-        })
-        .collect();
-    ui.set_volumes(ModelRc::new(VecModel::from(vols)));
+    // Load volumes immediately for Space tab (scoped to selected disk if cached)
+    {
+        let st = state.lock().unwrap();
+        let sel_disk = st.disks.get(st.selected);
+        sync_volumes_for_selected(&ui, sel_disk);
+    }
 
     {
         let ui_weak = ui.as_weak();
