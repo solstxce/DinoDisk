@@ -134,6 +134,94 @@ component PillButton inherits Rectangle {
     }
 }
 
+component DinoScanner inherits Rectangle {
+    in property <string> label: "Scanning disk…";
+    height: 46px;
+    border-radius: Theme.radius-sm;
+    background: Theme.surface-recessed;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    property <float> phase: mod(animation-tick() / 1ms, 900.0) / 900.0;
+    property <float> bob: abs(sin(phase * 360deg)) * 3.0;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 14px;
+        alignment: start;
+
+        // Animated pixel-art Chrome Dino + scrolling disk sector pellets
+        Rectangle {
+            width: 82px;
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            clip: true;
+
+            // Ground hairline
+            Rectangle {
+                x: 0px;
+                y: 29px;
+                width: 82px;
+                height: 1px;
+                background: Theme.border-strong;
+            }
+
+            // Scrolling disk-sector pellets moving into the Dino's mouth
+            Rectangle {
+                x: 28px + (1.0 - root.phase) * 50px;
+                y: 12px;
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.good;
+                opacity: root.phase > 0.85 ? (1.0 - root.phase) * 6.0 : 1.0;
+            }
+            Rectangle {
+                x: 28px + (1.0 - mod(root.phase + 0.5, 1.0)) * 50px;
+                y: 12px;
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.good.with-alpha(0.7);
+                opacity: mod(root.phase + 0.5, 1.0) > 0.85 ? (1.0 - mod(root.phase + 0.5, 1.0)) * 6.0 : 0.85;
+            }
+
+            // Pixel-art Chrome T-Rex silhouette (chomping & bobbing)
+            Path {
+                x: 2px;
+                y: (3.0 - root.bob) * 1px;
+                width: 26px;
+                height: 26px;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                fill: Theme.good;
+                commands: "M 11 2 L 21 2 L 21 4 L 22 4 L 22 9 L 17 9 L 17 11 L 20 11 L 20 12 L 15 12 L 15 14 L 18 14 L 18 16 L 17 16 L 17 15 L 15 15 L 15 18 L 13 18 L 13 20 L 12 20 L 12 22 L 14 22 L 14 23 L 10 23 L 10 19 L 8 19 L 8 22 L 10 22 L 10 23 L 6 23 L 6 18 L 4 18 L 4 16 L 2 16 L 2 11 L 4 11 L 4 13 L 6 13 L 6 12 L 8 12 L 8 10 L 10 10 L 10 4 L 11 4 Z";
+            }
+
+            // Dino eye cutout
+            Rectangle {
+                x: 16px;
+                y: (6.0 - root.bob) * 1px;
+                width: 2px;
+                height: 2px;
+                background: Theme.surface-recessed;
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-family: Theme.font-family;
+            font-size: 12px;
+            font-weight: 500;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+}
+
 component StatusBadge inherits Rectangle {
     in property <string> label;
     in property <int> level; // 1=good, 2=warn, 3=crit, 0=muted
@@ -1199,6 +1287,7 @@ export component AppWindow inherits Window {
                                             commands: root.gauge-bg-arc;
                                             stroke: Theme.border-strong;
                                             stroke-width: 10px;
+                                            stroke-line-cap: round;
                                         }
 
                                         if root.gauge-fg-arc != "": Path {
@@ -1215,6 +1304,7 @@ export component AppWindow inherits Window {
                                                 : root.gauge-level == 2 ? Theme.warn
                                                 : Theme.good;
                                             stroke-width: 10px;
+                                            stroke-line-cap: round;
                                         }
 
                                         VerticalLayout {
@@ -1558,6 +1648,11 @@ export component AppWindow inherits Window {
                         clicked => { root.cancel-space-scan(); }
                     }
                 }
+            }
+
+            // Animated Chrome Dino Scanner Banner while scanning disk
+            if root.space-scanning: DinoScanner {
+                label: root.space-summary;
             }
 
             // Visual Space Breakdown Chart (color-coded proportional bar + legend)
@@ -1936,8 +2031,10 @@ export component AppWindow inherits Window {
 
         Rectangle {
             width: 390px;
-            height: parent.height;
-            x: parent.width - self.width;
+            height: parent.height - 20px;
+            x: parent.width - self.width - 10px;
+            y: 10px;
+            border-radius: 12px;
             background: Theme.card;
             border-width: 1px;
             border-color: Theme.border-strong;
