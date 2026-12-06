@@ -101,7 +101,8 @@ jobs:
         shell: bash
         run: |
           rm -f src-tauri/resources/smartmontools/smartctl.exe
-          cp "$(command -v smartctl)" src-tauri/resources/smartmontools/smartctl
+          SMARTCTL_BIN="$(command -v smartctl || find /usr/sbin /sbin /usr/bin -name smartctl 2>/dev/null | head -n 1)"
+          cp "$SMARTCTL_BIN" src-tauri/resources/smartmontools/smartctl
           chmod +x src-tauri/resources/smartmontools/smartctl
           if [ -f /usr/share/smartmontools/drivedb.h ]; then
             cp /usr/share/smartmontools/drivedb.h src-tauri/resources/smartmontools/drivedb.h
@@ -113,10 +114,13 @@ jobs:
         run: |
           brew install smartmontools
           rm -f src-tauri/resources/smartmontools/smartctl.exe
-          cp "$(brew --prefix smartmontools)/sbin/smartctl" src-tauri/resources/smartmontools/smartctl
+          PREFIX="$(brew --prefix smartmontools)"
+          SMARTCTL_BIN="$(find "$PREFIX" -type f -name smartctl | head -n 1)"
+          cp "$SMARTCTL_BIN" src-tauri/resources/smartmontools/smartctl
           chmod +x src-tauri/resources/smartmontools/smartctl
-          if [ -f "$(brew --prefix smartmontools)/share/smartmontools/drivedb.h" ]; then
-            cp "$(brew --prefix smartmontools)/share/smartmontools/drivedb.h" src-tauri/resources/smartmontools/drivedb.h
+          DRIVEDB="$(find "$PREFIX" -type f -name drivedb.h | head -n 1)"
+          if [ -n "$DRIVEDB" ]; then
+            cp "$DRIVEDB" src-tauri/resources/smartmontools/drivedb.h
           fi
 
       - name: Install frontend dependencies
