@@ -889,7 +889,8 @@ fn spawn_space_scan(ui_weak: slint::Weak<AppWindow>, state: Arc<Mutex<AppState>>
     let st_prog = Arc::clone(&state);
     std::thread::spawn(move || {
         let t0 = std::time::Instant::now();
-        let (root, canceled) = space::scan_tree(&dir, move |files, bytes, mut partial| {
+        #[allow(unused_mut)]
+        let (mut root, canceled) = space::scan_tree(&dir, move |files, bytes, mut partial| {
             let ui_w = ui_prog.clone();
             let st_w = Arc::clone(&st_prog);
             let m_name = mount_prog.clone();

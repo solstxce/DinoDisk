@@ -260,7 +260,7 @@ impl Platform for AndroidSoftwarePlatform {
                             win.request_redraw();
                         }
                     }
-                    MainEvent::TermWindow { .. } => {
+                    MainEvent::TerminateWindow { .. } => {
                         has_window = false;
                     }
                     MainEvent::InputAvailable => {
