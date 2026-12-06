@@ -101,10 +101,14 @@ jobs:
           brew install smartmontools
           rm -f src-tauri/resources/smartmontools/smartctl.exe
           PREFIX="$(brew --prefix smartmontools)"
-          SMARTCTL_BIN="$(find "$PREFIX" -type f -name smartctl | head -n 1)"
+          SMARTCTL_BIN="$(find -L "$PREFIX" -type f -name smartctl | head -n 1)"
+          if [ -z "$SMARTCTL_BIN" ]; then
+            SMARTCTL_BIN="$(command -v smartctl)"
+          fi
+          echo "Using smartctl: $SMARTCTL_BIN"
           cp "$SMARTCTL_BIN" src-tauri/resources/smartmontools/smartctl
           chmod +x src-tauri/resources/smartmontools/smartctl
-          DRIVEDB="$(find "$PREFIX" -type f -name drivedb.h | head -n 1)"
+          DRIVEDB="$(find -L "$PREFIX" -type f -name drivedb.h | head -n 1)"
           if [ -n "$DRIVEDB" ]; then
             cp "$DRIVEDB" src-tauri/resources/smartmontools/drivedb.h
           fi
