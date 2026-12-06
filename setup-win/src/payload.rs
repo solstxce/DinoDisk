@@ -96,12 +96,19 @@ where
 
         let label = rel_path.to_string_lossy().to_string();
         count += 1;
-        let frac = ((count as f32) / 6.0).min(0.95);
+        let frac = ((count as f32) / 5.0).min(0.95);
         on_file(&label, frac);
 
-        entry
-            .unpack(&out_path)
-            .map_err(|e| format!("Failed to write {}: {e}", out_path.display()))?;
+        if entry.header().entry_type().is_dir() {
+            fs::create_dir_all(&out_path)
+                .map_err(|e| format!("Failed to create dir {}: {e}", out_path.display()))?;
+        } else {
+            let out_file = File::create(&out_path)
+                .map_err(|e| format!("Failed to create {}: {e}", out_path.display()))?;
+            let mut writer = std::io::BufWriter::with_capacity(256 * 1024, out_file);
+            std::io::copy(&mut entry, &mut writer)
+                .map_err(|e| format!("Failed to write {}: {e}", out_path.display()))?;
+        }
     }
 
     Ok(())

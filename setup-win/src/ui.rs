@@ -1,15 +1,24 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
+use std::result::Result::Ok;
 use std::sync::{Arc, Mutex};
 
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows_sys::Win32::Graphics::GdiPlus::*;
+use windows_sys::Win32::System::Com::{
+    CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows_sys::Win32::UI::Shell::{SHBrowseForFolderW, SHGetPathFromIDListW, BROWSEINFOW, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS};
+use windows_sys::Win32::UI::HiDpi::{
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+use windows_sys::Win32::UI::Shell::{
+    SHBrowseForFolderW, SHGetPathFromIDListW, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::engine::{
@@ -20,8 +29,8 @@ use crate::engine::{
 const WM_PROGRESS: u32 = WM_APP + 1;
 const WM_FINISHED: u32 = WM_APP + 2;
 
-const WIN_W: i32 = 520;
-const WIN_H: i32 = 384;
+const WIN_W: i32 = 540;
+const WIN_H: i32 = 410;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -34,6 +43,9 @@ enum Phase {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
     None,
+    TitleDrag,
+    MinBtn,
+    CloseBtn,
     Browse,
     CheckStartMenu,
     CheckDesktop,
@@ -62,64 +74,91 @@ impl UiState {
     fn s(&self, v: i32) -> i32 {
         (v * self.dpi + 48) / 96
     }
+    fn sf(&self, v: f32) -> f32 {
+        v * (self.dpi as f32 / 96.0)
+    }
+
+    fn rect_min(&self) -> RECT {
+        RECT {
+            left: self.s(WIN_W - 76),
+            top: self.s(12),
+            right: self.s(WIN_W - 46),
+            bottom: self.s(38),
+        }
+    }
+
+    fn rect_close(&self) -> RECT {
+        RECT {
+            left: self.s(WIN_W - 42),
+            top: self.s(12),
+            right: self.s(WIN_W - 12),
+            bottom: self.s(38),
+        }
+    }
 
     fn rect_browse(&self) -> RECT {
         RECT {
-            left: self.s(WIN_W - 112),
-            top: self.s(140),
-            right: self.s(WIN_W - 28),
-            bottom: self.s(176),
+            left: self.s(WIN_W - 120),
+            top: self.s(164),
+            right: self.s(WIN_W - 36),
+            bottom: self.s(200),
         }
     }
 
     fn rect_check_start(&self) -> RECT {
         RECT {
-            left: self.s(28),
-            top: self.s(196),
-            right: self.s(250),
-            bottom: self.s(222),
+            left: self.s(36),
+            top: self.s(220),
+            right: self.s(256),
+            bottom: self.s(246),
         }
     }
 
     fn rect_check_desktop(&self) -> RECT {
         RECT {
-            left: self.s(266),
-            top: self.s(196),
-            right: self.s(492),
-            bottom: self.s(222),
+            left: self.s(276),
+            top: self.s(220),
+            right: self.s(500),
+            bottom: self.s(246),
         }
     }
 
     fn rect_check_launch(&self) -> RECT {
         RECT {
-            left: self.s(28),
-            top: self.s(232),
-            right: self.s(300),
-            bottom: self.s(258),
+            left: self.s(36),
+            top: self.s(254),
+            right: self.s(310),
+            bottom: self.s(280),
         }
     }
 
     fn rect_primary(&self) -> RECT {
         RECT {
-            left: self.s(WIN_W - 196),
+            left: self.s(WIN_W - 200),
             top: self.s(WIN_H - 64),
             right: self.s(WIN_W - 28),
-            bottom: self.s(WIN_H - 24),
+            bottom: self.s(WIN_H - 22),
         }
     }
 
     fn rect_cancel(&self) -> RECT {
         RECT {
-            left: self.s(WIN_W - 296),
+            left: self.s(WIN_W - 302),
             top: self.s(WIN_H - 64),
-            right: self.s(WIN_W - 208),
-            bottom: self.s(WIN_H - 24),
+            right: self.s(WIN_W - 212),
+            bottom: self.s(WIN_H - 22),
         }
     }
 
     fn hit_test(&self, x: i32, y: i32) -> Hit {
         let pt = POINT { x, y };
         unsafe {
+            if PtInRect(&self.rect_close(), pt) != 0 {
+                return Hit::CloseBtn;
+            }
+            if PtInRect(&self.rect_min(), pt) != 0 {
+                return Hit::MinBtn;
+            }
             if self.phase == Phase::Ready {
                 if self.action != Action::Uninstall {
                     if PtInRect(&self.rect_browse(), pt) != 0 {
@@ -146,6 +185,9 @@ impl UiState {
                     return Hit::PrimaryBtn;
                 }
             }
+            if y < self.s(110) {
+                return Hit::TitleDrag;
+            }
         }
         Hit::None
     }
@@ -159,20 +201,82 @@ fn rgb(r: u8, g: u8, b: u8) -> u32 {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
 }
 
-unsafe fn fill_round_rect(hdc: HDC, r: RECT, radius: i32, fill: u32, border: Option<u32>) {
+const fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
+    ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+}
+
+unsafe fn gp_round_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> *mut GpPath {
     unsafe {
-        let brush = CreateSolidBrush(fill);
-        let pen = match border {
-            Some(c) => CreatePen(PS_SOLID, 1, c),
-            None => CreatePen(PS_NULL, 0, 0),
-        };
-        let old_b = SelectObject(hdc, brush as _);
-        let old_p = SelectObject(hdc, pen as _);
-        RoundRect(hdc, r.left, r.top, r.right, r.bottom, radius, radius);
-        SelectObject(hdc, old_b);
-        SelectObject(hdc, old_p);
-        DeleteObject(brush as _);
-        DeleteObject(pen as _);
+        let mut path: *mut GpPath = std::ptr::null_mut();
+        GdipCreatePath(FillModeAlternate, &mut path);
+        let d = (r * 2.0).min(w).min(h);
+        GdipAddPathArc(path, x, y, d, d, 180.0, 90.0);
+        GdipAddPathArc(path, x + w - d, y, d, d, 270.0, 90.0);
+        GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0.0, 90.0);
+        GdipAddPathArc(path, x, y + h - d, d, d, 90.0, 90.0);
+        GdipClosePathFigure(path);
+        path
+    }
+}
+
+unsafe fn gp_fill_round_rect(
+    g: *mut GpGraphics,
+    r: RECT,
+    radius: f32,
+    fill_argb: u32,
+    border_argb: Option<u32>,
+) {
+    unsafe {
+        let path = gp_round_path(
+            r.left as f32,
+            r.top as f32,
+            (r.right - r.left) as f32,
+            (r.bottom - r.top) as f32,
+            radius,
+        );
+        let mut brush: *mut GpSolidFill = std::ptr::null_mut();
+        GdipCreateSolidFill(fill_argb, &mut brush);
+        GdipFillPath(g, brush as *mut GpBrush, path);
+        GdipDeleteBrush(brush as *mut GpBrush);
+
+        if let Some(bc) = border_argb {
+            let mut pen: *mut GpPen = std::ptr::null_mut();
+            GdipCreatePen1(bc, 1.0, UnitPixel, &mut pen);
+            GdipDrawPath(g, pen, path);
+            GdipDeletePen(pen);
+        }
+        GdipDeletePath(path);
+    }
+}
+
+unsafe fn gp_fill_round_gradient(
+    g: *mut GpGraphics,
+    r: RECT,
+    radius: f32,
+    c1: u32,
+    c2: u32,
+    border_argb: Option<u32>,
+) {
+    unsafe {
+        let x = r.left as f32;
+        let y = r.top as f32;
+        let w = (r.right - r.left) as f32;
+        let h = (r.bottom - r.top) as f32;
+        let path = gp_round_path(x, y, w, h, radius);
+        let p1 = PointF { X: x, Y: y };
+        let p2 = PointF { X: x + w, Y: y + h };
+        let mut brush: *mut GpLineGradient = std::ptr::null_mut();
+        GdipCreateLineBrush(&p1, &p2, c1, c2, WrapModeTileFlipXY, &mut brush);
+        GdipFillPath(g, brush as *mut GpBrush, path);
+        GdipDeleteBrush(brush as *mut GpBrush);
+
+        if let Some(bc) = border_argb {
+            let mut pen: *mut GpPen = std::ptr::null_mut();
+            GdipCreatePen1(bc, 1.0, UnitPixel, &mut pen);
+            GdipDrawPath(g, pen, path);
+            GdipDeletePen(pen);
+        }
+        GdipDeletePath(path);
     }
 }
 
@@ -201,7 +305,16 @@ unsafe fn draw_text_rect(hdc: HDC, text: &str, r: RECT, color: u32, font: HFONT,
     }
 }
 
-unsafe fn draw_checkbox(hdc: HDC, st: &UiState, r: RECT, checked: bool, label: &str, hovered: bool, font: HFONT) {
+unsafe fn draw_checkbox(
+    g: *mut GpGraphics,
+    hdc: HDC,
+    st: &UiState,
+    r: RECT,
+    checked: bool,
+    label: &str,
+    hovered: bool,
+    font: HFONT,
+) {
     unsafe {
         let box_sz = st.s(18);
         let by = r.top + (r.bottom - r.top - box_sz) / 2;
@@ -211,28 +324,43 @@ unsafe fn draw_checkbox(hdc: HDC, st: &UiState, r: RECT, checked: bool, label: &
             right: r.left + box_sz,
             bottom: by + box_sz,
         };
-        let fill = if checked {
-            rgb(16, 185, 129)
-        } else if hovered {
-            rgb(30, 41, 59)
-        } else {
-            rgb(19, 25, 34)
-        };
-        let border = if checked {
-            rgb(52, 211, 153)
-        } else {
-            rgb(51, 65, 85)
-        };
-        fill_round_rect(hdc, box_r, st.s(6), fill, Some(border));
-
         if checked {
-            let pen = CreatePen(PS_SOLID, st.s(2).max(2), rgb(11, 15, 20));
-            let old = SelectObject(hdc, pen as _);
-            MoveToEx(hdc, box_r.left + st.s(4), box_r.top + st.s(9), std::ptr::null_mut());
-            LineTo(hdc, box_r.left + st.s(8), box_r.top + st.s(13));
-            LineTo(hdc, box_r.left + st.s(14), box_r.top + st.s(5));
-            SelectObject(hdc, old);
-            DeleteObject(pen as _);
+            gp_fill_round_gradient(
+                g,
+                box_r,
+                st.sf(5.0),
+                argb(255, 52, 211, 153),
+                argb(255, 16, 185, 129),
+                None,
+            );
+            let mut pen: *mut GpPen = std::ptr::null_mut();
+            GdipCreatePen1(argb(255, 7, 20, 15), st.sf(2.1), UnitPixel, &mut pen);
+            GdipSetPenStartCap(pen, LineCapRound);
+            GdipSetPenEndCap(pen, LineCapRound);
+            GdipDrawLine(
+                g,
+                pen,
+                box_r.left as f32 + st.sf(4.5),
+                box_r.top as f32 + st.sf(9.5),
+                box_r.left as f32 + st.sf(7.8),
+                box_r.top as f32 + st.sf(13.0),
+            );
+            GdipDrawLine(
+                g,
+                pen,
+                box_r.left as f32 + st.sf(7.8),
+                box_r.top as f32 + st.sf(13.0),
+                box_r.left as f32 + st.sf(13.8),
+                box_r.top as f32 + st.sf(5.5),
+            );
+            GdipDeletePen(pen);
+        } else {
+            let fill = if hovered {
+                argb(255, 30, 42, 56)
+            } else {
+                argb(255, 17, 24, 34)
+            };
+            gp_fill_round_rect(g, box_r, st.sf(5.0), fill, Some(argb(255, 56, 72, 92)));
         }
 
         let label_r = RECT {
@@ -262,48 +390,94 @@ unsafe fn paint(st: &UiState) {
         let w = rc.right - rc.left;
         let h = rc.bottom - rc.top;
 
-        // Double-buffered painting for flicker-free progress animation
         let mem = CreateCompatibleDC(hdc);
         let bmp = CreateCompatibleBitmap(hdc, w, h);
         let old_bmp = SelectObject(mem, bmp as _);
 
-        // Background (#0b0f14)
-        let bg = CreateSolidBrush(rgb(11, 15, 20));
-        FillRect(mem, &rc, bg);
-        DeleteObject(bg as _);
+        let mut g: *mut GpGraphics = std::ptr::null_mut();
+        GdipCreateFromHDC(mem, &mut g);
+        GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+        GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
 
-        let f_title = make_font(st.s(24), FW_BOLD as i32);
-        let f_sub = make_font(st.s(13), FW_NORMAL as i32);
-        let f_label = make_font(st.s(12), FW_SEMIBOLD as i32);
+        // 1. Deep obsidian-to-emerald-slate linear gradient backdrop
+        let p1 = PointF { X: 0.0, Y: 0.0 };
+        let p2 = PointF { X: w as f32, Y: h as f32 };
+        let mut bg_brush: *mut GpLineGradient = std::ptr::null_mut();
+        GdipCreateLineBrush(
+            &p1,
+            &p2,
+            argb(255, 9, 13, 19),
+            argb(255, 13, 24, 29),
+            WrapModeTileFlipXY,
+            &mut bg_brush,
+        );
+        GdipFillRectangle(g, bg_brush as *mut GpBrush, 0.0, 0.0, w as f32, h as f32);
+        GdipDeleteBrush(bg_brush as *mut GpBrush);
+
+        // Soft ambient emerald halo behind the header emblem
+        let mut halo: *mut GpSolidFill = std::ptr::null_mut();
+        GdipCreateSolidFill(argb(22, 16, 185, 129), &mut halo);
+        GdipFillEllipse(g, halo as *mut GpBrush, st.sf(-20.0), st.sf(-30.0), st.sf(240.0), st.sf(200.0));
+        GdipDeleteBrush(halo as *mut GpBrush);
+
+        // Subtle outer border
+        let mut outer_pen: *mut GpPen = std::ptr::null_mut();
+        GdipCreatePen1(argb(40, 255, 255, 255), 1.0, UnitPixel, &mut outer_pen);
+        GdipDrawRectangle(g, outer_pen, 0.5, 0.5, w as f32 - 1.0, h as f32 - 1.0);
+        GdipDeletePen(outer_pen);
+
+        let f_title = make_font(st.s(22), FW_BOLD as i32);
+        let f_sub = make_font(st.s(12), FW_NORMAL as i32);
+        let f_label = make_font(st.s(11), FW_SEMIBOLD as i32);
         let f_body = make_font(st.s(13), FW_NORMAL as i32);
-        let f_btn = make_font(st.s(14), FW_SEMIBOLD as i32);
+        let f_btn = make_font(st.s(13), FW_SEMIBOLD as i32);
+        let f_win = make_font(st.s(14), FW_NORMAL as i32);
+
+        // Custom window minimize & close buttons
+        let min_r = st.rect_min();
+        if st.hover == Hit::MinBtn {
+            gp_fill_round_rect(g, min_r, st.sf(7.0), argb(255, 30, 41, 55), None);
+        }
+        draw_text_rect(mem, "—", min_r, rgb(148, 163, 184), f_sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+        let close_r = st.rect_close();
+        if st.hover == Hit::CloseBtn {
+            gp_fill_round_rect(g, close_r, st.sf(7.0), argb(255, 185, 28, 28), None);
+        }
+        draw_text_rect(
+            mem,
+            "×",
+            close_r,
+            if st.hover == Hit::CloseBtn { rgb(255, 255, 255) } else { rgb(148, 163, 184) },
+            f_win,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
 
         // Header emblem card + icon
         let badge_r = RECT {
             left: st.s(28),
-            top: st.s(24),
-            right: st.s(84),
-            bottom: st.s(80),
+            top: st.s(28),
+            right: st.s(86),
+            bottom: st.s(86),
         };
-        fill_round_rect(mem, badge_r, st.s(16), rgb(19, 25, 34), Some(rgb(36, 52, 66)));
+        gp_fill_round_rect(
+            g,
+            badge_r,
+            st.sf(14.0),
+            argb(255, 18, 26, 36),
+            Some(argb(90, 52, 211, 153)),
+        );
 
         let hinst = GetModuleHandleW(std::ptr::null());
-        let icon = LoadImageW(
-            hinst,
-            1 as *const u16,
-            IMAGE_ICON,
-            st.s(36),
-            st.s(36),
-            LR_DEFAULTCOLOR,
-        ) as HICON;
+        let icon = LoadImageW(hinst, 1 as *const u16, IMAGE_ICON, st.s(38), st.s(38), LR_DEFAULTCOLOR) as HICON;
         if !icon.is_null() {
             DrawIconEx(
                 mem,
                 badge_r.left + st.s(10),
                 badge_r.top + st.s(10),
                 icon,
-                st.s(36),
-                st.s(36),
+                st.s(38),
+                st.s(38),
                 0,
                 std::ptr::null_mut(),
                 DI_NORMAL,
@@ -311,57 +485,80 @@ unsafe fn paint(st: &UiState) {
             DestroyIcon(icon);
         }
 
-        // Title & version subtitle
+        // Title + version pill
         draw_text_rect(
             mem,
-            &format!("{APP_NAME} Setup"),
+            APP_NAME,
             RECT {
-                left: st.s(100),
-                top: st.s(26),
-                right: st.s(WIN_W - 28),
-                bottom: st.s(56),
+                left: st.s(102),
+                top: st.s(28),
+                right: st.s(250),
+                bottom: st.s(58),
             },
             rgb(248, 250, 252),
             f_title,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
 
+        let ver_r = RECT {
+            left: st.s(208),
+            top: st.s(34),
+            right: st.s(268),
+            bottom: st.s(54),
+        };
+        gp_fill_round_rect(
+            g,
+            ver_r,
+            st.sf(6.0),
+            argb(40, 16, 185, 129),
+            Some(argb(100, 52, 211, 153)),
+        );
+        draw_text_rect(
+            mem,
+            &format!("v{APP_VERSION}"),
+            ver_r,
+            rgb(110, 231, 183),
+            f_label,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+
         let sub = match st.action {
             Action::Update => format!(
-                "v{APP_VERSION} · Updating existing installation ({}) in-place",
+                "Updating v{} in-place · Zero uninstall · Instant zstd swap",
                 st.existing_version.as_deref().unwrap_or("previous")
             ),
-            Action::Repair => format!("v{APP_VERSION} · Reinstall / repair existing installation"),
-            Action::Uninstall => format!("v{APP_VERSION} · Remove DinoDisk from this PC"),
-            Action::Install => format!("v{APP_VERSION} · Drive Health, Thermal Monitor & Space Analyzer"),
+            Action::Repair => "Reinstall & verify DinoDisk files in-place".into(),
+            Action::Uninstall => "Remove DinoDisk & shortcuts from this PC".into(),
+            Action::Install => "Drive Health, Thermal Monitoring & Space Analysis".into(),
         };
         draw_text_rect(
             mem,
             &sub,
             RECT {
-                left: st.s(100),
-                top: st.s(58),
+                left: st.s(102),
+                top: st.s(60),
                 right: st.s(WIN_W - 28),
-                bottom: st.s(80),
+                bottom: st.s(82),
             },
             rgb(148, 163, 184),
             f_sub,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
 
-        // Divider line
-        let div_brush = CreateSolidBrush(rgb(30, 41, 59));
-        FillRect(
-            mem,
-            &RECT {
-                left: st.s(28),
-                top: st.s(98),
-                right: st.s(WIN_W - 28),
-                bottom: st.s(99),
-            },
-            div_brush,
+        // Main elevated surface card
+        let card_r = RECT {
+            left: st.s(24),
+            top: st.s(108),
+            right: st.s(WIN_W - 24),
+            bottom: st.s(WIN_H - 82),
+        };
+        gp_fill_round_rect(
+            g,
+            card_r,
+            st.sf(14.0),
+            argb(230, 17, 24, 34),
+            Some(argb(255, 34, 48, 64)),
         );
-        DeleteObject(div_brush as _);
 
         match st.phase {
             Phase::Ready => {
@@ -370,10 +567,10 @@ unsafe fn paint(st: &UiState) {
                         mem,
                         "This will remove DinoDisk, bundled smartctl, and desktop/Start Menu shortcuts.",
                         RECT {
-                            left: st.s(28),
-                            top: st.s(124),
-                            right: st.s(WIN_W - 28),
-                            bottom: st.s(170),
+                            left: st.s(40),
+                            top: st.s(134),
+                            right: st.s(WIN_W - 40),
+                            bottom: st.s(182),
                         },
                         rgb(226, 232, 240),
                         f_body,
@@ -383,25 +580,24 @@ unsafe fn paint(st: &UiState) {
                         mem,
                         &format!("Location: {}", st.dir.display()),
                         RECT {
-                            left: st.s(28),
-                            top: st.s(180),
-                            right: st.s(WIN_W - 28),
-                            bottom: st.s(210),
+                            left: st.s(40),
+                            top: st.s(194),
+                            right: st.s(WIN_W - 40),
+                            bottom: st.s(222),
                         },
                         rgb(148, 163, 184),
                         f_sub,
                         DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
                     );
                 } else {
-                    // Install directory label + box + Browse
                     draw_text_rect(
                         mem,
                         "INSTALL LOCATION",
                         RECT {
-                            left: st.s(28),
-                            top: st.s(116),
-                            right: st.s(WIN_W - 28),
-                            bottom: st.s(134),
+                            left: st.s(36),
+                            top: st.s(138),
+                            right: st.s(WIN_W - 36),
+                            bottom: st.s(156),
                         },
                         rgb(148, 163, 184),
                         f_label,
@@ -409,12 +605,18 @@ unsafe fn paint(st: &UiState) {
                     );
 
                     let path_box = RECT {
-                        left: st.s(28),
-                        top: st.s(140),
-                        right: st.s(WIN_W - 122),
-                        bottom: st.s(176),
+                        left: st.s(36),
+                        top: st.s(164),
+                        right: st.s(WIN_W - 128),
+                        bottom: st.s(200),
                     };
-                    fill_round_rect(mem, path_box, st.s(10), rgb(19, 25, 34), Some(rgb(42, 54, 70)));
+                    gp_fill_round_rect(
+                        g,
+                        path_box,
+                        st.sf(8.0),
+                        argb(255, 11, 16, 23),
+                        Some(argb(255, 42, 56, 74)),
+                    );
                     draw_text_rect(
                         mem,
                         &st.dir.to_string_lossy(),
@@ -431,11 +633,17 @@ unsafe fn paint(st: &UiState) {
 
                     let browse_r = st.rect_browse();
                     let browse_fill = if st.hover == Hit::Browse {
-                        rgb(38, 49, 66)
+                        argb(255, 36, 48, 66)
                     } else {
-                        rgb(24, 32, 44)
+                        argb(255, 24, 34, 48)
                     };
-                    fill_round_rect(mem, browse_r, st.s(10), browse_fill, Some(rgb(51, 65, 85)));
+                    gp_fill_round_rect(
+                        g,
+                        browse_r,
+                        st.sf(8.0),
+                        browse_fill,
+                        Some(argb(255, 56, 72, 92)),
+                    );
                     draw_text_rect(
                         mem,
                         "Browse…",
@@ -446,6 +654,7 @@ unsafe fn paint(st: &UiState) {
                     );
 
                     draw_checkbox(
+                        g,
                         mem,
                         st,
                         st.rect_check_start(),
@@ -455,6 +664,7 @@ unsafe fn paint(st: &UiState) {
                         f_body,
                     );
                     draw_checkbox(
+                        g,
                         mem,
                         st,
                         st.rect_check_desktop(),
@@ -464,6 +674,7 @@ unsafe fn paint(st: &UiState) {
                         f_body,
                     );
                     draw_checkbox(
+                        g,
                         mem,
                         st,
                         st.rect_check_launch(),
@@ -475,12 +686,12 @@ unsafe fn paint(st: &UiState) {
 
                     draw_text_rect(
                         mem,
-                        "Per-user install · No admin UAC required · Bundled smartctl included",
+                        "Per-user install · Zero UAC · Native COM shortcuts · Bundled smartctl",
                         RECT {
-                            left: st.s(28),
-                            top: st.s(276),
-                            right: st.s(WIN_W - 28),
-                            bottom: st.s(298),
+                            left: st.s(36),
+                            top: st.s(294),
+                            right: st.s(WIN_W - 36),
+                            bottom: st.s(316),
                         },
                         rgb(100, 116, 139),
                         f_sub,
@@ -488,14 +699,20 @@ unsafe fn paint(st: &UiState) {
                     );
                 }
 
-                // Cancel button
+                // Footer buttons
                 let cancel_r = st.rect_cancel();
                 let cancel_fill = if st.hover == Hit::CancelBtn {
-                    rgb(30, 41, 59)
+                    argb(255, 32, 43, 58)
                 } else {
-                    rgb(19, 25, 34)
+                    argb(255, 19, 26, 36)
                 };
-                fill_round_rect(mem, cancel_r, st.s(10), cancel_fill, Some(rgb(51, 65, 85)));
+                gp_fill_round_rect(
+                    g,
+                    cancel_r,
+                    st.sf(9.0),
+                    cancel_fill,
+                    Some(argb(255, 51, 65, 85)),
+                );
                 draw_text_rect(
                     mem,
                     "Cancel",
@@ -505,26 +722,28 @@ unsafe fn paint(st: &UiState) {
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                 );
 
-                // Primary Install / Update / Uninstall button
                 let prim_r = st.rect_primary();
                 let is_uninst = st.action == Action::Uninstall;
-                let prim_fill = if is_uninst {
-                    if st.hover == Hit::PrimaryBtn {
-                        rgb(220, 38, 38)
+                if is_uninst {
+                    let (c1, c2) = if st.hover == Hit::PrimaryBtn {
+                        (argb(255, 239, 68, 68), argb(255, 185, 28, 28))
                     } else {
-                        rgb(185, 28, 28)
-                    }
-                } else if st.hover == Hit::PrimaryBtn {
-                    rgb(52, 211, 153)
+                        (argb(255, 220, 38, 38), argb(255, 153, 27, 27))
+                    };
+                    gp_fill_round_gradient(g, prim_r, st.sf(9.0), c1, c2, None);
                 } else {
-                    rgb(16, 185, 129)
-                };
-                fill_round_rect(mem, prim_r, st.s(10), prim_fill, None);
+                    let (c1, c2) = if st.hover == Hit::PrimaryBtn {
+                        (argb(255, 52, 211, 153), argb(255, 16, 185, 129))
+                    } else {
+                        (argb(255, 16, 185, 129), argb(255, 5, 150, 105))
+                    };
+                    gp_fill_round_gradient(g, prim_r, st.sf(9.0), c1, c2, None);
+                }
                 draw_text_rect(
                     mem,
                     st.action.button_label(),
                     prim_r,
-                    if is_uninst { rgb(255, 255, 255) } else { rgb(6, 20, 16) },
+                    if is_uninst { rgb(255, 255, 255) } else { rgb(5, 22, 16) },
                     f_btn,
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                 );
@@ -541,9 +760,9 @@ unsafe fn paint(st: &UiState) {
                     }
                     Phase::Done => {
                         if st.action == Action::Uninstall {
-                            "DinoDisk Uninstalled"
+                            "Uninstall Complete"
                         } else {
-                            "Ready to Go!"
+                            "All Set!"
                         }
                     }
                     Phase::Failed => "Setup Failed",
@@ -554,10 +773,10 @@ unsafe fn paint(st: &UiState) {
                     mem,
                     heading,
                     RECT {
-                        left: st.s(28),
-                        top: st.s(130),
-                        right: st.s(WIN_W - 28),
-                        bottom: st.s(164),
+                        left: st.s(40),
+                        top: st.s(146),
+                        right: st.s(WIN_W - 40),
+                        bottom: st.s(180),
                     },
                     if st.phase == Phase::Failed {
                         rgb(248, 113, 113)
@@ -577,54 +796,67 @@ unsafe fn paint(st: &UiState) {
                     mem,
                     detail,
                     RECT {
-                        left: st.s(28),
-                        top: st.s(170),
-                        right: st.s(WIN_W - 28),
-                        bottom: st.s(216),
+                        left: st.s(40),
+                        top: st.s(186),
+                        right: st.s(WIN_W - 40),
+                        bottom: st.s(232),
                     },
                     rgb(148, 163, 184),
                     f_body,
                     DT_LEFT | DT_WORDBREAK,
                 );
 
-                // Sleek rounded progress bar
+                // Anti-aliased gradient progress bar
                 let track = RECT {
-                    left: st.s(28),
-                    top: st.s(232),
-                    right: st.s(WIN_W - 28),
-                    bottom: st.s(246),
+                    left: st.s(40),
+                    top: st.s(252),
+                    right: st.s(WIN_W - 40),
+                    bottom: st.s(264),
                 };
-                fill_round_rect(mem, track, st.s(12), rgb(24, 32, 44), Some(rgb(42, 54, 70)));
+                gp_fill_round_rect(
+                    g,
+                    track,
+                    st.sf(6.0),
+                    argb(255, 11, 16, 23),
+                    Some(argb(255, 42, 56, 74)),
+                );
 
-                let fill_w = ((track.right - track.left) as f32 * st.progress.clamp(0.0, 1.0)) as i32;
-                if fill_w > st.s(6) {
+                let fill_w =
+                    ((track.right - track.left) as f32 * st.progress.clamp(0.0, 1.0)) as i32;
+                if fill_w > st.s(8) {
                     let bar = RECT {
                         left: track.left,
                         top: track.top,
                         right: track.left + fill_w,
                         bottom: track.bottom,
                     };
-                    let bar_col = if st.phase == Phase::Failed {
-                        rgb(239, 68, 68)
+                    if st.phase == Phase::Failed {
+                        gp_fill_round_rect(g, bar, st.sf(6.0), argb(255, 239, 68, 68), None);
                     } else {
-                        rgb(16, 185, 129)
-                    };
-                    fill_round_rect(mem, bar, st.s(12), bar_col, None);
+                        gp_fill_round_gradient(
+                            g,
+                            bar,
+                            st.sf(6.0),
+                            argb(255, 52, 211, 153),
+                            argb(255, 6, 182, 212),
+                            None,
+                        );
+                    }
                 }
 
                 if st.phase == Phase::Done || st.phase == Phase::Failed {
                     let prim_r = st.rect_primary();
-                    let prim_fill = if st.hover == Hit::PrimaryBtn {
-                        rgb(52, 211, 153)
+                    let (c1, c2) = if st.hover == Hit::PrimaryBtn {
+                        (argb(255, 52, 211, 153), argb(255, 16, 185, 129))
                     } else {
-                        rgb(16, 185, 129)
+                        (argb(255, 16, 185, 129), argb(255, 5, 150, 105))
                     };
-                    fill_round_rect(mem, prim_r, st.s(10), prim_fill, None);
+                    gp_fill_round_gradient(g, prim_r, st.sf(9.0), c1, c2, None);
                     draw_text_rect(
                         mem,
-                        "Close",
+                        "Done",
                         prim_r,
-                        rgb(6, 20, 16),
+                        rgb(5, 22, 16),
                         f_btn,
                         DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                     );
@@ -632,11 +864,13 @@ unsafe fn paint(st: &UiState) {
             }
         }
 
+        GdipDeleteGraphics(g);
         DeleteObject(f_title as _);
         DeleteObject(f_sub as _);
         DeleteObject(f_label as _);
         DeleteObject(f_body as _);
         DeleteObject(f_btn as _);
+        DeleteObject(f_win as _);
 
         BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
         SelectObject(mem, old_bmp);
@@ -686,7 +920,7 @@ fn start_worker(state_arc: Arc<Mutex<UiState>>) {
     let (hwnd, plan) = {
         let mut st = state_arc.lock().unwrap();
         st.phase = Phase::Working;
-        st.progress = 0.05;
+        st.progress = 0.08;
         st.status_text = "Starting…".into();
         let plan = InstallPlan {
             action: st.action,
@@ -771,10 +1005,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 }
                 0
             }
+            WM_LBUTTONDOWN => {
+                let x = (lp & 0xFFFF) as i16 as i32;
+                let y = ((lp >> 16) & 0xFFFF) as i16 as i32;
+                let hit = state_arc.lock().map(|st| st.hit_test(x, y)).unwrap_or(Hit::None);
+                if hit == Hit::TitleDrag {
+                    ReleaseCapture();
+                    SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, 0);
+                }
+                0
+            }
             WM_SETCURSOR => {
                 let is_hand = state_arc
                     .lock()
-                    .map(|st| st.hover != Hit::None)
+                    .map(|st| !matches!(st.hover, Hit::None | Hit::TitleDrag))
                     .unwrap_or(false);
                 if is_hand {
                     SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_HAND));
@@ -790,6 +1034,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     (st.hit_test(x, y), st.phase)
                 };
                 match hit {
+                    Hit::CloseBtn | Hit::CancelBtn => {
+                        PostQuitMessage(0);
+                    }
+                    Hit::MinBtn => {
+                        ShowWindow(hwnd, SW_MINIMIZE);
+                    }
                     Hit::Browse => {
                         if let Some(picked) = browse_folder(hwnd) {
                             if let Ok(mut st) = state_arc.lock() {
@@ -816,9 +1066,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         }
                         InvalidateRect(hwnd, std::ptr::null(), 0);
                     }
-                    Hit::CancelBtn => {
-                        PostQuitMessage(0);
-                    }
                     Hit::PrimaryBtn => {
                         if phase == Phase::Ready {
                             start_worker(Arc::clone(state_arc));
@@ -826,7 +1073,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                             PostQuitMessage(0);
                         }
                     }
-                    Hit::None => {}
+                    Hit::None | Hit::TitleDrag => {}
                 }
                 0
             }
@@ -847,17 +1094,26 @@ pub fn run_gui(force_uninstall: bool, custom_dir: Option<PathBuf>) {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
+        let mut gp_token: usize = 0;
+        let gp_input = GdiplusStartupInput {
+            GdiplusVersion: 1,
+            DebugEventCallback: 0,
+            SuppressBackgroundThread: 0,
+            SuppressExternalCodecs: 0,
+        };
+        GdiplusStartup(&mut gp_token, &gp_input, std::ptr::null_mut());
+
         let existing = detect_existing();
         let action = action_for(&existing, force_uninstall);
         let dir = custom_dir.unwrap_or_else(|| existing.dir.clone());
 
         let hinst = GetModuleHandleW(std::ptr::null());
-        let class_name = wide("DinoDiskSetupWindow");
+        let class_name = wide("DinoDiskSetupBorderless");
 
         let icon = LoadImageW(hinst, 1 as *const u16, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE) as HICON;
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW,
+            style: CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW,
             lpfnWndProc: Some(wnd_proc),
             cbClsExtra: 0,
             cbWndExtra: 0,
@@ -872,10 +1128,10 @@ pub fn run_gui(force_uninstall: bool, custom_dir: Option<PathBuf>) {
         RegisterClassExW(&wc);
 
         let title = wide(&format!("{APP_NAME} Setup v{APP_VERSION}"));
-        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        let style = WS_POPUP | WS_VISIBLE | WS_MINIMIZEBOX;
 
         let hwnd = CreateWindowExW(
-            0,
+            WS_EX_APPWINDOW,
             class_name.as_ptr(),
             title.as_ptr(),
             style,
@@ -890,17 +1146,8 @@ pub fn run_gui(force_uninstall: bool, custom_dir: Option<PathBuf>) {
         );
 
         let dpi = GetDpiForWindow(hwnd).max(96) as i32;
-        let scaled_w = (WIN_W * dpi + 48) / 96;
-        let scaled_h = (WIN_H * dpi + 48) / 96;
-        let mut wr = RECT {
-            left: 0,
-            top: 0,
-            right: scaled_w,
-            bottom: scaled_h,
-        };
-        AdjustWindowRectEx(&mut wr, style, 0, 0);
-        let win_w = wr.right - wr.left;
-        let win_h = wr.bottom - wr.top;
+        let win_w = (WIN_W * dpi + 48) / 96;
+        let win_h = (WIN_H * dpi + 48) / 96;
         let scr_w = GetSystemMetrics(SM_CXSCREEN);
         let scr_h = GetSystemMetrics(SM_CYSCREEN);
         SetWindowPos(
@@ -913,19 +1160,12 @@ pub fn run_gui(force_uninstall: bool, custom_dir: Option<PathBuf>) {
             SWP_NOZORDER,
         );
 
-        // Native Windows 11 dark titlebar & rounded corners
-        let dark: BOOL = 1;
+        // Native Windows 11 rounded corners on borderless window
+        let corner_pref: u32 = DWMWCP_ROUND as u32;
         let _ = DwmSetWindowAttribute(
             hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-            &dark as *const _ as *const _,
-            std::mem::size_of::<BOOL>() as u32,
-        );
-        let caption_color: u32 = rgb(11, 15, 20);
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_CAPTION_COLOR as u32,
-            &caption_color as *const _ as *const _,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            &corner_pref as *const _ as *const _,
             std::mem::size_of::<u32>() as u32,
         );
 
@@ -959,5 +1199,6 @@ pub fn run_gui(force_uninstall: bool, custom_dir: Option<PathBuf>) {
         }
 
         let _ = Box::from_raw(raw_ptr);
+        GdiplusShutdown(gp_token);
     }
 }

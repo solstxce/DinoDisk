@@ -14,7 +14,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use tauri::AppHandle;
 #[cfg(desktop)]
-use tauri::{Manager, WindowEvent};
+use tauri::Manager;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
