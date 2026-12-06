@@ -72,12 +72,25 @@ pub struct TempSample {
     pub max_temp: Option<f64>,
 }
 
+#[cfg(target_os = "android")]
+static ANDROID_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub fn set_android_data_dir(dir: PathBuf) {
+    let _ = ANDROID_DATA_DIR.set(dir);
+}
+
 pub fn data_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    let base = ANDROID_DATA_DIR
+        .get()
+        .cloned()
+        .unwrap_or_else(std::env::temp_dir);
     #[cfg(windows)]
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "android")))]
     let base = std::env::var_os("HOME")
         .map(|h| PathBuf::from(h).join(".local/share"))
         .unwrap_or_else(|| PathBuf::from("."));
@@ -365,6 +378,15 @@ fn parse_self_tests(json: &Value) -> Vec<SelfTestEntry> {
 }
 
 pub fn run_self_test(device: &str, dev_type: &str, kind: &str) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        if !crate::android_storage::has_root_access() {
+            if device.starts_with("/dev/bus/usb") {
+                return crate::android_storage::run_usb_self_test(device, kind);
+            }
+            return crate::android_storage::run_internal_storage_self_test(kind);
+        }
+    }
     let mut args = vec!["-t", kind];
     if !dev_type.is_empty() {
         args.push("-d");
@@ -375,7 +397,26 @@ pub fn run_self_test(device: &str, dev_type: &str, kind: &str) -> Result<String,
 }
 
 pub fn scan_disks() -> Result<Vec<DiskInfo>, String> {
-    let scan_raw = run_smartctl(&["--scan-open", "-j"])?;
+    #[cfg(target_os = "android")]
+    {
+        if !crate::android_storage::has_root_access() {
+            return Ok(crate::android_storage::scan_android_storage());
+        }
+    }
+    let scan_raw = match run_smartctl(&["--scan-open", "-j"]) {
+        Ok(s) => s,
+        Err(e) => {
+            #[cfg(target_os = "android")]
+            {
+                let _ = e;
+                return Ok(crate::android_storage::scan_android_storage());
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                return Err(e);
+            }
+        }
+    };
     let scan_json: Value = serde_json::from_str(&scan_raw).map_err(|e| e.to_string())?;
     let devices = scan_json
         .get("devices")

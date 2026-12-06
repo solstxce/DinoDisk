@@ -2,6 +2,7 @@ use crate::smart::data_dir;
 use slint::fontique_012::fontique;
 use std::collections::HashSet;
 use std::fs;
+#[cfg(not(target_os = "android"))]
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -71,6 +72,17 @@ pub fn load_cached_blobs(family: &str) -> Vec<Vec<u8>> {
 }
 
 /// Download `Regular (400)`, `Medium (500)`, and `SemiBold (600)` TTFs from Google Fonts and cache on disk.
+#[cfg(target_os = "android")]
+pub fn download_and_cache(family: &str) -> Result<Vec<Vec<u8>>, String> {
+    let cached = load_cached_blobs(family);
+    if !cached.is_empty() {
+        return Ok(cached);
+    }
+    Err("Online font download disabled on Android".into())
+}
+
+/// Download `Regular (400)`, `Medium (500)`, and `SemiBold (600)` TTFs from Google Fonts and cache on disk.
+#[cfg(not(target_os = "android"))]
 pub fn download_and_cache(family: &str) -> Result<Vec<Vec<u8>>, String> {
     let cached = load_cached_blobs(family);
     if !cached.is_empty() {

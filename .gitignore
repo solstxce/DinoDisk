@@ -16,6 +16,11 @@ src-tauri/gen/schemas
 keystore/
 src-tauri/gen/android/keystore.properties
 src-tauri/gen/android/app/src/main/assets/
+dinodisk-slint/android/keystore.properties
+dinodisk-slint/android/.gradle/
+dinodisk-slint/android/build/
+dinodisk-slint/android/app/build/
+dinodisk-slint/android/app/src/main/jniLibs/
 setup-win/target
 
 # Editor directories and files

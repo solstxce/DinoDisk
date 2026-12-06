@@ -4,11 +4,18 @@ version = "0.0.11"
 edition = "2021"
 description = "DinoDisk — Pure Native Rust UI (Slint)"
 
+[lib]
+name = "dinodisk_slint"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "dinodisk-slint"
+path = "src/main.rs"
+
 [dependencies]
 slint = { version = "1.9", default-features = false, features = [
     "compat-1-2",
-    "backend-winit",
-    "renderer-software",
     "std",
     "unstable-fontique-012",
 ] }
@@ -16,10 +23,20 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rayon = "1.10"
 sysinfo = "0.33"
-trash = "5"
 chrono = "0.4"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1.9", default-features = false, features = ["backend-winit", "renderer-software"] }
+trash = "5"
 tray-icon = "0.19"
 ureq = "2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.9", default-features = false, features = ["backend-android-activity-06"] }
+android-activity = { version = "0.6", features = ["native-activity"] }
+libc = "0.2"
+jni = "0.21"
+ndk-context = "0.1"
 
 [build-dependencies]
 slint-build = "1.9"
@@ -31,4 +48,12 @@ winres = "0.1"
 lto = "thin"
 codegen-units = 1
 opt-level = 3
+strip = true
+
+[profile.release-android]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+panic = "abort"
+codegen-units = 1
 strip = true
