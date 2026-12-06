@@ -278,6 +278,24 @@ fn to_drive_item(d: &smart::DiskInfo, samples: &[smart::TempSample]) -> DriveIte
     }
 }
 
+fn sync_theme_list(ui: &AppWindow, active_idx: usize, query: &str) {
+    let q = query.trim().to_ascii_lowercase();
+    let opts: Vec<ThemeOption> = themes::TWEAKCN_THEMES
+        .iter()
+        .enumerate()
+        .filter(|(_, td)| q.is_empty() || td.name.to_ascii_lowercase().contains(&q) || td.id.to_ascii_lowercase().contains(&q))
+        .map(|(i, td)| ThemeOption {
+            index: i as i32,
+            name: td.name.into(),
+            sw0: themes::rgb(td.swatches[0]),
+            sw1: themes::rgb(td.swatches[1]),
+            sw2: themes::rgb(td.swatches[2]),
+            active: i == active_idx,
+        })
+        .collect();
+    ui.set_theme_options(ModelRc::new(VecModel::from(opts)));
+}
+
 fn apply_theme(ui: &AppWindow, theme_idx: usize, is_dark: bool) {
     let idx = theme_idx % themes::TWEAKCN_THEMES.len();
     let def = &themes::TWEAKCN_THEMES[idx];
@@ -299,12 +317,25 @@ fn apply_theme(ui: &AppWindow, theme_idx: usize, is_dark: bool) {
     t.set_text_dim(themes::rgb(p.text_dim));
     t.set_primary(themes::rgb(p.primary));
     t.set_primary_fg(themes::rgb(p.primary_fg));
+    t.set_accent(themes::rgb(p.accent));
     t.set_good(themes::rgb(p.good));
     t.set_good_soft(themes::rgba(p.good, if is_dark { 36 } else { 28 }));
     t.set_warn(themes::rgb(p.warn));
     t.set_warn_soft(themes::rgba(p.warn, if is_dark { 36 } else { 28 }));
     t.set_crit(themes::rgb(p.crit));
     t.set_crit_soft(themes::rgba(p.crit, if is_dark { 36 } else { 28 }));
+    t.set_radius_card(p.radius_card);
+    t.set_radius_sm(p.radius_sm);
+    t.set_border_w(p.border_w);
+    t.set_shadow_x(p.shadow_x);
+    t.set_shadow_y(p.shadow_y);
+    t.set_shadow_blur(p.shadow_blur);
+    t.set_shadow_color(slint::Color::from_argb_u8(
+        p.shadow_rgba.3,
+        p.shadow_rgba.0,
+        p.shadow_rgba.1,
+        p.shadow_rgba.2,
+    ));
 
     // On-demand font loading with instant Montserrat fallback + disk caching
     let want_font = def.font_sans;
@@ -337,18 +368,8 @@ fn apply_theme(ui: &AppWindow, theme_idx: usize, is_dark: bool) {
         }
     }
 
-    let opts: Vec<ThemeOption> = themes::TWEAKCN_THEMES
-        .iter()
-        .enumerate()
-        .map(|(i, td)| ThemeOption {
-            name: td.name.into(),
-            sw0: themes::rgb(td.swatches[0]),
-            sw1: themes::rgb(td.swatches[1]),
-            sw2: themes::rgb(td.swatches[2]),
-            active: i == idx,
-        })
-        .collect();
-    ui.set_theme_options(ModelRc::new(VecModel::from(opts)));
+    let query = ui.get_theme_search();
+    sync_theme_list(ui, idx, query.as_str());
 }
 
 fn sync_ui(ui: &AppWindow, st: &mut AppState) {
@@ -1142,6 +1163,17 @@ fn main() -> Result<(), slint::PlatformError> {
                 s.settings.theme_id = themes::TWEAKCN_THEMES[i].id.into();
                 s.settings.save(&smart::data_dir());
                 apply_theme(&ui, i, s.settings.is_dark);
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let st = Arc::clone(&state);
+        ui.on_filter_themes(move |q: SharedString| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let active_idx = st.lock().unwrap().theme_idx;
+                sync_theme_list(&ui, active_idx, q.as_str());
             }
         });
     }

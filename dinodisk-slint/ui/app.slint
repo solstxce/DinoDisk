@@ -90,6 +90,7 @@ export struct StagedItem {
 }
 
 export struct ThemeOption {
+    index: int,
     name: string,
     sw0: color,
     sw1: color,
@@ -113,11 +114,10 @@ component PillButton inherits Rectangle {
     height: 30px;
     border-radius: Theme.radius-sm;
     background: danger ? (ta.has-hover ? Theme.crit.brighter(0.1) : Theme.crit)
-        : primary ? (ta.has-hover ? Theme.primary.brighter(0.08) : Theme.primary)
-        : active ? Theme.card-hover
+        : (primary || active) ? (ta.has-hover ? Theme.primary.brighter(0.08) : Theme.primary)
         : ta.has-hover ? Theme.card-hover : Theme.card;
-    border-width: (primary || danger) ? 0px : 1px;
-    border-color: active ? Theme.border-strong : Theme.border;
+    border-width: (primary || danger || active) ? (Theme.border-w > 1px ? Theme.border-w : 0px) : Theme.border-w;
+    border-color: Theme.border;
 
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -133,7 +133,7 @@ component PillButton inherits Rectangle {
             font-family: Theme.font-family;
             font-size: 12px;
             font-weight: (primary || danger || active) ? 600 : 500;
-            color: danger ? #ffffff : primary ? Theme.primary-fg : active ? Theme.text : Theme.text-muted;
+            color: danger ? #ffffff : (primary || active) ? Theme.primary-fg : Theme.text-muted;
             vertical-alignment: center;
         }
     }
@@ -297,8 +297,12 @@ component KpiCard inherits Rectangle {
 
     border-radius: Theme.radius-card;
     background: Theme.card;
-    border-width: 1px;
+    border-width: Theme.border-w;
     border-color: Theme.border;
+    drop-shadow-offset-x: Theme.shadow-x;
+    drop-shadow-offset-y: Theme.shadow-y;
+    drop-shadow-blur: Theme.shadow-blur;
+    drop-shadow-color: Theme.shadow-color;
     min-height: 98px;
 
     VerticalLayout {
@@ -363,8 +367,12 @@ component DriveCard inherits Rectangle {
 
     border-radius: Theme.radius-card;
     background: selected ? Theme.card-selected : (ta.has-hover ? Theme.card-hover : Theme.card);
-    border-width: 1px;
-    border-color: selected ? Theme.border-strong : Theme.border;
+    border-width: Theme.border-w;
+    border-color: selected ? Theme.primary : Theme.border;
+    drop-shadow-offset-x: Theme.shadow-x;
+    drop-shadow-offset-y: Theme.shadow-y;
+    drop-shadow-blur: Theme.shadow-blur;
+    drop-shadow-color: Theme.shadow-color;
     height: 118px;
 
     // Left status accent bar on selected card (exact Graphite detail)
@@ -577,6 +585,7 @@ export component AppWindow inherits Window {
     // Settings Drawer (42 TweakCN themes + preferences)
     in-out property <bool> settings-open: false;
     in-out property <[ThemeOption]> theme-options;
+    in-out property <string> theme-search: "";
     in-out property <int> refresh-secs: 15;
     in-out property <bool> tray-enabled: true;
 
@@ -635,6 +644,7 @@ export component AppWindow inherits Window {
     callback confirm-perma-execute();
     callback confirm-cancel();
     callback select-theme(int);
+    callback filter-themes(string);
     callback set-refresh-secs(int);
     callback toggle-tray();
     callback chart-hover(float);
@@ -2309,20 +2319,65 @@ export component AppWindow inherits Window {
                     color: Theme.text-muted;
                 }
 
+                // Live Theme Search Input
+                Rectangle {
+                    height: 34px;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.surface-recessed;
+                    border-width: Theme.border-w;
+                    border-color: search-input.has-focus ? Theme.primary : Theme.border;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        spacing: 6px;
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            if root.theme-search == "": Text {
+                                text: "Search themes…";
+                                font-size: 12px;
+                                color: Theme.text-dim;
+                                vertical-alignment: center;
+                                height: 100%;
+                            }
+                            search-input := TextInput {
+                                text <=> root.theme-search;
+                                font-family: Theme.font-family;
+                                font-size: 12px;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                height: 100%;
+                                edited => { root.filter-themes(self.text); }
+                            }
+                        }
+
+                        if root.theme-search != "": PillButton {
+                            height: 22px;
+                            y: (parent.height - self.height) / 2;
+                            label: "×";
+                            clicked => {
+                                root.theme-search = "";
+                                root.filter-themes("");
+                            }
+                        }
+                    }
+                }
+
                 ScrollView {
                     vertical-stretch: 1;
                     VerticalLayout {
                         spacing: 6px;
                         alignment: start;
-                        for th[idx] in root.theme-options: Rectangle {
+                        for th in root.theme-options: Rectangle {
                             height: 36px;
-                            border-radius: 7px;
+                            border-radius: Theme.radius-sm;
                             background: th.active ? Theme.card-selected : (thta.has-hover ? Theme.card-hover : Theme.surface-recessed);
-                            border-width: 1px;
-                            border-color: th.active ? Theme.good : Theme.border;
+                            border-width: Theme.border-w;
+                            border-color: th.active ? Theme.primary : Theme.border;
                             thta := TouchArea {
                                 mouse-cursor: pointer;
-                                clicked => { root.select-theme(idx); }
+                                clicked => { root.select-theme(th.index); }
                             }
                             HorizontalLayout {
                                 padding-left: 10px;

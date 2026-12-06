@@ -31,9 +31,17 @@ pub struct Palette {
     pub text_dim: (u8, u8, u8),
     pub primary: (u8, u8, u8),
     pub primary_fg: (u8, u8, u8),
+    pub accent: (u8, u8, u8),
     pub good: (u8, u8, u8),
     pub warn: (u8, u8, u8),
     pub crit: (u8, u8, u8),
+    pub radius_card: f32,
+    pub radius_sm: f32,
+    pub border_w: f32,
+    pub shadow_x: f32,
+    pub shadow_y: f32,
+    pub shadow_blur: f32,
+    pub shadow_rgba: (u8, u8, u8, u8),
 }
 
 #[derive(Serialize, Deserialize, Clone)]
