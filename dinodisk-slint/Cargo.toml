@@ -16,14 +16,12 @@ path = "src/main.rs"
 [dependencies]
 slint = { version = "1.9", default-features = false, features = [
     "compat-1-2",
-    "std",
-    "unstable-fontique-012",
 ] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-slint = { version = "1.9", default-features = false, features = ["backend-winit", "renderer-software"] }
+slint = { version = "1.9", default-features = false, features = ["std", "backend-winit", "renderer-software", "unstable-fontique-012"] }
 rayon = "1.10"
 sysinfo = { version = "0.33", default-features = false, features = ["disk"] }
 chrono = "0.4"
@@ -32,14 +30,15 @@ tray-icon = "0.19"
 ureq = "2"
 
 [target.'cfg(target_os = "android")'.dependencies]
-slint = { version = "1.9", default-features = false, features = ["renderer-software", "software-renderer-path", "image-pixel-format-rgb565"] }
+slint = { version = "1.9", default-features = false, features = ["renderer-software", "software-renderer-path", "image-pixel-format-rgb565", "libm"] }
+i-slint-core = { version = "=1.19.1", default-features = false, features = ["std"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
 libc = "0.2"
 jni = "0.21"
 ndk-context = "0.1"
 
 [build-dependencies]
-slint-build = "1.9"
+slint-build = { version = "1.9", features = ["sdf-fonts"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1"

@@ -61,6 +61,16 @@ object AndroidTelemetry {
   }
 
   @JvmStatic
+  fun isPowerSaveMode(context: Context): Boolean {
+    return try {
+      val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      pm?.isPowerSaveMode == true
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  @JvmStatic
   fun ensureStoragePermission(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       if (Environment.isExternalStorageManager()) {

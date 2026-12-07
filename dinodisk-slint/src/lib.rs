@@ -2,6 +2,7 @@
 mod android_platform;
 #[cfg(target_os = "android")]
 pub mod android_storage;
+#[cfg(not(target_os = "android"))]
 mod fonts;
 mod smart;
 mod space;
@@ -339,34 +340,42 @@ fn apply_theme(ui: &AppWindow, theme_idx: usize, is_dark: bool) {
         p.shadow_rgba.2,
     ));
 
-    // On-demand font loading with instant Montserrat fallback + disk caching
-    let want_font = def.font_sans;
-    if want_font == "Montserrat" || fonts::is_loaded(want_font) {
-        t.set_font_family(want_font.into());
-    } else {
-        let cached = fonts::load_cached_blobs(want_font);
-        if !cached.is_empty() && fonts::register_blobs_on_ui_thread(want_font, cached) {
+    // On-demand font loading with instant Montserrat fallback + disk caching (desktop only;
+    // Android uses pre-rasterized embedded Montserrat to eliminate fontique/parley bloat)
+    #[cfg(target_os = "android")]
+    {
+        t.set_font_family("Montserrat".into());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let want_font = def.font_sans;
+        if want_font == "Montserrat" || fonts::is_loaded(want_font) {
             t.set_font_family(want_font.into());
         } else {
-            // Instant fallback to embedded Montserrat while fetching in background
-            t.set_font_family("Montserrat".into());
-            let ui_weak = ui.as_weak();
-            let fam = want_font.to_string();
-            let theme_name = def.name.to_string();
-            std::thread::spawn(move || {
-                if let Ok(blobs) = fonts::download_and_cache(&fam) {
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = ui_weak.upgrade() {
-                            if fonts::register_blobs_on_ui_thread(&fam, blobs) {
-                                let t = ui.global::<Theme>();
-                                if t.get_theme_name().as_str() == theme_name {
-                                    t.set_font_family(fam.into());
+            let cached = fonts::load_cached_blobs(want_font);
+            if !cached.is_empty() && fonts::register_blobs_on_ui_thread(want_font, cached) {
+                t.set_font_family(want_font.into());
+            } else {
+                // Instant fallback to embedded Montserrat while fetching in background
+                t.set_font_family("Montserrat".into());
+                let ui_weak = ui.as_weak();
+                let fam = want_font.to_string();
+                let theme_name = def.name.to_string();
+                std::thread::spawn(move || {
+                    if let Ok(blobs) = fonts::download_and_cache(&fam) {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_weak.upgrade() {
+                                if fonts::register_blobs_on_ui_thread(&fam, blobs) {
+                                    let t = ui.global::<Theme>();
+                                    if t.get_theme_name().as_str() == theme_name {
+                                        t.set_font_family(fam.into());
+                                    }
                                 }
                             }
-                        }
-                    });
-                }
-            });
+                        });
+                    }
+                });
+            }
         }
     }
 
@@ -1814,6 +1823,13 @@ pub fn run_app() -> Result<(), slint::PlatformError> {
             if ui_weak.upgrade().is_none() {
                 break;
             }
+            // On Android, only pause background polling when system Battery Saver is active
+            #[cfg(target_os = "android")]
+            if android_platform::APP_IN_BACKGROUND.load(std::sync::atomic::Ordering::Relaxed)
+                && android_storage::is_battery_saver_on()
+            {
+                continue;
+            }
             spawn_disk_scan(ui_weak.clone(), Arc::clone(&st));
         });
     }
@@ -1827,7 +1843,7 @@ static ANDROID_STATE: std::sync::OnceLock<std::sync::Weak<Mutex<AppState>>> =
     std::sync::OnceLock::new();
 
 #[cfg(target_os = "android")]
-fn purge_android_heap() {
+pub(crate) fn purge_android_heap() {
     unsafe {
         extern "C" {
             fn mallopt(param: libc::c_int, value: libc::c_int) -> libc::c_int;
